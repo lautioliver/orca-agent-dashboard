@@ -86,3 +86,10 @@ export const cliMissing: Snapshot = {
 }
 
 export const empty: Snapshot = { ...populated, bots: [], agents: [], workspacesScanned: 0 }
+
+/** Nothing needs the person and no agent is working: only a finished one. */
+export const calm: Snapshot = {
+  ...populated,
+  bots: populated.bots!.map((b) => ({ ...b, counts: { ...b.counts, needsYou: 0 }, needsYou: [] })),
+  agents: [populated.agents[2]]
+}

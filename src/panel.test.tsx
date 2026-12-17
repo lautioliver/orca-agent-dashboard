@@ -1,27 +1,66 @@
 // `orca plugin test .` runs this in Node with the same runtime and checks Orca uses.
 import { assert, mockHost, mount, test } from 'orca/testing'
 import * as panel from './panel'
-import { cliMissing, empty, populated } from './fixtures/snapshot'
+import { calm, cliMissing, empty, populated } from './fixtures/snapshot'
 
 /** Text drawn anywhere: children, or a Card/ListItem title prop. */
 const shows = (view: { tree(): unknown }, text: string) => JSON.stringify(view.tree()).includes(JSON.stringify(text))
 
-test('shows a card per bot with counts and the needs-you titles, and the live agents', async () => {
+test('puts what needs the person first, then each busy bot with its counts, then the live agents', async () => {
   const host = mockHost({ requests: { 'dashboard.get': () => populated, 'dashboard.refresh': () => populated } })
   const view = await mount(panel, { host })
-  assert.ok(shows(view, 'Docs bot'), 'Docs bot')
-  assert.ok(shows(view, 'Needs you 2'), 'Needs you 2')
-  assert.ok(shows(view, '#7 Approve the release notes draft'), '#7 Approve the release notes draft')
-  assert.ok(shows(view, 'In progress 3'), 'In progress 3')
-  assert.ok(shows(view, 'Waiting 1'), 'Waiting 1')
-  assert.ok(shows(view, 'Fix the login redirect'), 'Fix the login redirect')
-  assert.ok(shows(view, 'blocked'), 'blocked')
-  assert.ok(shows(view, 'Live agents · 2'), 'Live agents · 2')
-  assert.ok(shows(view, 'Finished · 1'), 'Finished · 1')
-  assert.ok(shows(view, 'Bots · 1 needs you'), 'heading')
-  assert.ok(shows(view, 'Nothing open: Weekend bot (paused)'))
+  const tree = JSON.stringify(view.tree())
+  for (const text of ['Needs you', '#7 Approve the release notes draft', 'Docs bot', '2 need you', '3 in progress', '1 waiting', 'Bots · 3', 'Fix the login redirect', 'blocked', 'Live agents · 2', 'Finished · 1', 'Nothing open · 1', 'Weekend bot', 'Paused']) {
+    assert.ok(shows(view, text), text)
+  }
+  // Order on screen: needs-you list, then bots, then agents.
+  const at = (text: string) => tree.indexOf(JSON.stringify(text))
+  assert.ok(at('#7 Approve the release notes draft') < at('Bots · 3'), 'needs-you before bots')
+  assert.ok(at('Bots · 3') < at('Live agents · 2'), 'bots before agents')
+  // A zero count draws no badge.
+  assert.ok(!shows(view, '0 waiting'), 'no zero badges')
+  assert.ok(!shows(view, '0 in progress'), 'no zero badges')
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.refusals, [])
+  await view.unmount()
+})
+
+test('lists blocked agents before working ones', async () => {
+  const working = { ...populated.agents[1], key: 'w', task: 'Working one', stateStartedAt: populated.generatedAt - 1000 }
+  const blocked = { ...populated.agents[0], key: 'b', task: 'Blocked one', stateStartedAt: populated.generatedAt - 9000 }
+  const snap = { ...populated, agents: [working, blocked] }
+  const view = await mount(panel, { host: mockHost({ requests: { 'dashboard.get': () => snap } }) })
+  const tree = JSON.stringify(view.tree())
+  assert.ok(tree.indexOf('"Blocked one"') < tree.indexOf('"Working one"'))
+  await view.unmount()
+})
+
+test('says plainly when nothing needs the person and no agent is working', async () => {
+  const view = await mount(panel, { host: mockHost({ requests: { 'dashboard.get': () => calm } }) })
+  assert.ok(shows(view, 'Nothing needs you'))
+  assert.ok(shows(view, 'None working right now.'))
+  await view.unmount()
+})
+
+test('offers to try again when the worker cannot be reached', async () => {
+  let calls = 0
+  const host = mockHost({
+    requests: {
+      'dashboard.get': () => {
+        throw new Error('worker down')
+      },
+      'dashboard.refresh': () => {
+        calls += 1
+        return populated
+      }
+    }
+  })
+  const view = await mount(panel, { host })
+  assert.ok(shows(view, 'Could not reach the plugin worker'))
+  await view.press({ text: 'Try again' })
+  assert.equal(calls, 1)
+  assert.ok(!shows(view, 'Could not reach the plugin worker'))
+  assert.ok(shows(view, 'Docs bot'))
   await view.unmount()
 })
 
@@ -38,6 +77,7 @@ test('the refresh button asks the worker again, and worker posts replace the vie
   })
   const view = await mount(panel, { host })
   assert.ok(shows(view, 'No bots yet'), 'No bots yet')
+  assert.ok(!shows(view, 'Nothing needs you'), 'no all-clear without bots')
   await view.press({ label: 'Refresh' })
   assert.equal(refreshes, 1)
   assert.ok(shows(view, 'Docs bot'), 'Docs bot')
@@ -58,7 +98,7 @@ test('says how to fix it when the orca CLI cannot be run', async () => {
 test('speaks Spanish when Orca is in Spanish, and the language setting overrides it', async () => {
   const requests = { 'dashboard.get': () => populated, 'dashboard.refresh': () => populated }
   const es = await mount(panel, { host: mockHost({ requests }), locale: 'es-AR' })
-  for (const text of ['Bots · 1 te necesita', 'Te necesita 2', 'En curso 1', 'Agentes vivos · 2', 'bloqueado', 'Terminados · 1', 'Sin nada abierto: Weekend bot (en pausa)']) {
+  for (const text of ['Te necesitan', '2 te necesitan', '1 en curso', 'Bots · 3', 'Agentes vivos · 2', 'bloqueado', 'Terminados · 1', 'Sin nada abierto · 1', 'En pausa']) {
     assert.ok(shows(es, text), text)
   }
   assert.ok(!shows(es, 'Live agents · 2'))
@@ -78,9 +118,9 @@ test('asks the worker with the panel locale, so the status bar matches', async (
 test('shows only five needs-you titles and how many more', async () => {
   const many = { ...populated, bots: [{ ...populated.bots![0], counts: { needsYou: 8, inProgress: 0, waiting: 0 }, needsYou: Array.from({ length: 8 }, (_, i) => ({ number: i + 1, title: `Item ${i + 1}` })) }] }
   const view = await mount(panel, { host: mockHost({ requests: { 'dashboard.get': () => many } }) })
-  assert.ok(shows(view, '#5 Item 5'))
-  assert.ok(!shows(view, '#6 Item 6'))
-  assert.ok(shows(view, 'and 3 more'))
+  assert.ok(shows(view, '#5 Item 5'), '#5 Item 5')
+  assert.ok(!shows(view, '#6 Item 6'), 'no #6')
+  assert.ok(shows(view, 'Docs bot: 3 more'), 'Docs bot: 3 more')
   await view.unmount()
 })
 

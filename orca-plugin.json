@@ -3,7 +3,7 @@
   "id": "agent-dashboard",
   "name": "Agent Dashboard",
   "version": "0.1.0",
-  "description": "A sidebar panel with every Orca bot (items that need you, in progress, waiting) and every live agent with its state and workspace.",
+  "description": "Every Orca bot (items that need you, in progress, waiting) and every live agent with its state and workspace, in a sidebar panel or a tab.",
   "engines": {
     "orca": ">=1.4.259"
   },
@@ -55,7 +55,7 @@
         "enumLabels": [
           "Auto",
           "English",
-          "Español"
+          "Espa\u00f1ol"
         ]
       },
       {
@@ -73,6 +73,23 @@
         "default": 60,
         "minimum": 0,
         "maximum": 3600
+      }
+    ],
+    "customEditors": [
+      {
+        "id": "dashboard-tab",
+        "title": "Agent Dashboard",
+        "extensions": [
+          ".agentdash"
+        ],
+        "entry": "src/tab/editor.ts"
+      }
+    ],
+    "newFiles": [
+      {
+        "id": "dashboard-tab",
+        "title": "Agent Dashboard",
+        "extension": ".agentdash"
       }
     ]
   },

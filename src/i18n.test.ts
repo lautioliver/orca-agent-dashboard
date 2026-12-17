@@ -39,5 +39,6 @@ test('fills placeholders and picks plural forms', () => {
   assert.equal(en('status.needs', { count: 3 }), '3 bots need you')
   assert.equal(es('status.needs', { count: 1 }), '1 bot te necesita')
   assert.equal(es('status.needs', { count: 2 }), '2 bots te necesitan')
-  assert.equal(es('bots.needsYou', { count: 2 }), 'Te necesita 2')
+  assert.equal(es('bots.needsYou', { count: 1 }), '1 te necesita')
+  assert.equal(es('bots.needsYou', { count: 2 }), '2 te necesitan')
 })

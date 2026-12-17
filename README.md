@@ -1,12 +1,15 @@
 # Agent Dashboard
 
-An Orca plugin (spike, `0.1.0`): a right-sidebar panel that shows every Orca bot you have and
+An Orca plugin (spike, `0.1.0`): a right-sidebar panel (and a tab, see below) that shows every Orca bot you have and
 what each one is doing, plus the agents running in your workspaces.
 
-- **One card per bot** with how many items are *Needs you*, *In progress* and *Waiting*, and
-  the titles of the *Needs you* ones. Bots with nothing open share one line.
-- **Live agents** in every workspace with open terminals: state (`working`, `blocked`,
-  `waiting`, `done`), workspace and branch, and how long it has been in that state.
+- **Needs you first**: every item any bot is waiting on you for, across all bots, at the top
+  (at most 5 per bot, then "N more"). When nothing is waiting, one green line says so.
+- **One row per busy bot** with badges for *needs you*, *in progress* and *waiting* (only the
+  counts that are not zero). Bots with nothing open fold into "Nothing open · N".
+- **Live agents** in every workspace with open terminals, blocked and waiting ones first: state
+  (`working`, `blocked`, `waiting`, `done`), workspace and branch, and how long it has been in
+  that state. Finished ones fold into "Finished · N".
 - **Refreshes** when any agent changes status (`agent.status.changed`, debounced), every
   `refreshSeconds` (default 60), and from the refresh button or the
   *Agent Dashboard: Refresh* command.
@@ -70,3 +73,24 @@ Tests and checks use made-up data (`src/fixtures/snapshot.ts`) and never run the
 
 See `SPIKE.md` (Spanish) for what this spike proved and what is still open, and
 `docs/orca-api-request.md` for the native bots API this plugin would rather use.
+
+## Open it in a tab
+
+The dashboard also opens as a tab in the main editor area, wider than the sidebar (two columns
+from about 820 px). Use the tab bar's **+** menu (or the command palette) → **Agent Dashboard**.
+
+That tab is a custom editor for `.agentdash` files, because Orca's plugin API has no other way to
+put a plugin page in a tab. So:
+
+- **It creates a file in your workspace.** The + menu writes an empty `untitled.agentdash` (then
+  `untitled-2.agentdash`…) at the root of the active workspace, so it shows in `git status` while
+  it exists. Orca deletes it when you close the tab, as long as it is still empty. The dashboard
+  never writes to it. To keep one around, add `*.agentdash` to your `.gitignore`.
+- The tab belongs to that workspace, its title is the file name, and the editor bar shows Orca's
+  **Source** toggle (the file's empty text).
+- There is no one-click way from the status bar or a command: opening a file needs a path inside
+  a workspace and the `workspace:write` access, which this plugin does not ask for.
+
+Both entries show the same thing: `src/view.ts` works out what to show (order, grouping, counts,
+texts) and `src/panel.tsx` draws it with Orca's components, `src/tab/editor.ts` with HTML styled
+from Orca's theme variables (custom editors cannot use the components).

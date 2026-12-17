@@ -82,3 +82,57 @@ el `generatedAt` del snapshot avanzó ~3,5 s (1,5 s de debounce + la corrida).
   error de CLI no encontrado con la ruta probada y cómo arreglarlo; agentes terminados en un
   plegable "Terminados · N"; fecha relativa en una sola línea; estados vacíos con texto.
 - Borrador del pedido de API nativa: `docs/orca-api-request.md`.
+
+## Tercera vuelta: ¿pestaña? y pulido de la interfaz
+
+### ¿Se puede abrir como pestaña?
+
+Probado con un custom editor de prueba (`src/tab/editor.ts`, archivos `.agentdash`, más una
+entrada `newFiles` para el menú "+"):
+
+- **Abre en una pestaña del área principal**, al lado de las otras pestañas del workspace, a lo
+  ancho del área de editores (no de toda la ventana: las barras laterales siguen). El frame del
+  editor recibe el snapshot con `orca.plugin.request('dashboard.get')`: `bots: 6 · agents: 6`.
+  Capturas: `.orca/shots/tab-probe-window.png` (ventana) y `.orca/shots/tab-probe-editor.png`.
+- **Lo raro que ve la persona:**
+  - Es un archivo: la pestaña lleva el nombre del archivo (`dashboard.agentdash`) y la barra del
+    editor muestra el toggle entre el editor y **Source** (el texto del archivo) y el de diff.
+  - Es del workspace activo: la pestaña vive en ese workspace y desaparece al cambiar de workspace.
+  - El "+" (`newFiles`) **escribe un archivo real** `untitled.agentdash` (o `untitled-2…`) en la
+    raíz del workspace, es decir en el repo de la persona (sale en `git status` mientras existe).
+    Leído en el código de Orca 1.4.309 (`ior`/`LNn` en `client-*.js`): sin `template`, Orca lo
+    borra al cerrar la pestaña si sigue vacío y sin tocar; con `template` no lo borra nunca.
+  - No pide guardar mientras el editor no edite el documento (el de prueba no edita).
+- **Un clic desde la barra de estado o un comando, sin archivos sueltos: no se puede.** El
+  comando del worker tendría que usar `editor.open({ workspaceId, path })`, que pide una ruta
+  **dentro de un workspace** y la capacidad nueva `workspace:write`; no hay "abrir un panel en una
+  pestaña" ni archivos virtuales. No lo probé con `editor.open` porque pide aprobar
+  `workspace:write`, que es una decisión de alcance.
+- **No puede usar los componentes del panel:** un custom editor es una página HTML/DOM; los componentes
+  (`ui: "components"`) solo existen en paneles. Tener las dos entradas con el mismo código exige
+  pasar el panel a HTML propio (y perder el aspecto nativo de los componentes) o mantener dos UIs.
+- No pude clickear el "+" de verdad: `orca computer` no tiene permiso de accesibilidad en esta
+  máquina; lo del archivo sale del código de Orca, no de un clic.
+
+Recomendación: seguir con el panel lateral. **Decisión de la persona: quedan las dos entradas**, panel y pestaña con archivo `.agentdash`, con la misma vista (`src/view.ts`); la pestaña la dibuja en HTML.
+
+### Pulido del panel
+
+- Arriba y destacado lo que te necesita: lista única de items de todos los bots (título completo,
+  bot debajo), con la cuenta en una pastilla; si no hay nada, un aviso verde "Nada te espera".
+- Bots como filas de lista (ícono, nombre, "En pausa" o el error) con pastillas solo para las
+  cuentas que no son cero; los bots sin nada abierto se pliegan en "Sin nada abierto · N".
+- Agentes: bloqueados y esperando primero; estado y "desde" en la misma línea; "Ninguno
+  trabajando ahora" cuando solo hay terminados.
+- Encabezados de sección como los de Orca (`Heading level 3`), título chico con la hora debajo,
+  botón de refrescar fantasma; error del worker con botón Reintentar.
+- Escenarios de `plugin check` nuevos: `calm`, `calmEs`, `workerDown`.
+- Tocar un item o un bot no hace nada: la API de plugins no puede abrir el chat de un bot ni
+  enfocar una terminal desde un panel (ideas abajo).
+
+### Ideas que no entran sin decidir alcance
+
+- Tocar un item o un bot abre su chat: el worker podría correr `orca bot chats open <id>`, pero
+  cambia la UI de Orca desde el CLI, fuera del contrato de plugins.
+- Tocar un agente enfoca su terminal: `terminal.focus` existe en el worker, pero pide `workspace:write`, una
+  capacidad nueva (aprobación de la persona).

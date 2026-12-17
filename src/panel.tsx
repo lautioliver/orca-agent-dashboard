@@ -2,15 +2,16 @@
 import {
   atom,
   Badge,
-  Box,
+  Button,
   Callout,
-  Card,
   Code,
   Collapsible,
   EmptyState,
   env,
   Heading,
   IconButton,
+  List,
+  ListItem,
   plugin,
   read,
   RelativeTime,
@@ -20,13 +21,12 @@ import {
   Skeleton,
   Stack,
   Text,
+  type OrcaNode,
   type PanelContext
 } from 'orca'
-import { pickLang, translator, type Translate } from './i18n'
-import type { AgentRow, BotCard, CliError, Snapshot } from './protocol'
-
-/** Needs-you titles shown per bot before "and N more". */
-const MAX_TITLES = 5
+import { pickLang, translator } from './i18n'
+import type { Snapshot } from './protocol'
+import { dashboardView, type AgentView, type BotView, type DashboardView } from './view'
 
 const snapshot = atom<Snapshot | null>(null)
 const loading = atom(false)
@@ -68,146 +68,136 @@ export function setup(ctx: PanelContext): void {
   void load('dashboard.get')
 }
 
-const STATE_TONE = { blocked: 'danger', waiting: 'warning', working: 'accent', done: 'success' } as const
-
-function itemLabel(item: { number: number | null; title: string }): string {
-  if (item.number === null) return item.title
-  return item.title ? `#${item.number} ${item.title}` : `#${item.number}`
+function SectionHeading({ children }: { children: OrcaNode }) {
+  return <Heading level={3}>{children}</Heading>
 }
 
-function BotCardView({ bot, t }: { bot: BotCard; t: Translate }) {
-  const shown = bot.needsYou.slice(0, MAX_TITLES)
-  const hidden = bot.counts.needsYou - shown.length
+function BotRow({ bot }: { bot: BotView }) {
   return (
-    <Card title={bot.name} description={bot.paused ? t('bots.paused') : undefined}>
-      <Stack gap="sm">
+    <ListItem icon="bot" title={bot.name} description={bot.description ?? undefined}>
+      {bot.badges.length ? (
         <Row gap="xs" wrap>
-          <Badge tone={bot.counts.needsYou ? 'warning' : 'neutral'}>{t('bots.needsYou', { count: bot.counts.needsYou })}</Badge>
-          <Badge tone={bot.counts.inProgress ? 'accent' : 'neutral'}>{t('bots.inProgress', { count: bot.counts.inProgress })}</Badge>
-          <Badge tone="neutral">{t('bots.waiting', { count: bot.counts.waiting })}</Badge>
+          {bot.badges.map((b) => (
+            <Badge tone={b.tone}>{b.text}</Badge>
+          ))}
         </Row>
-        {bot.error ? (
-          <Text tone="danger" size="xs">
-            {t('bots.itemsError', { detail: bot.error })}
-          </Text>
-        ) : null}
-        {shown.length ? (
-          <Stack gap="xs">
-            {shown.map((item) => (
-              <Box paddingX="sm" paddingY="xs" radius="sm" background="muted">
-                <Text size="sm">{itemLabel(item)}</Text>
-              </Box>
-            ))}
-            {hidden > 0 ? (
-              <Text size="xs" muted>
-                {t('bots.more', { count: hidden })}
-              </Text>
-            ) : null}
-          </Stack>
-        ) : null}
-      </Stack>
-    </Card>
-  )
-}
-
-function CliErrorView({ error, t }: { error: CliError; t: Translate }) {
-  if (error.kind === 'not_found') {
-    return (
-      <Callout tone="danger" title={t('cli.notFoundTitle')} icon="error">
-        <Stack gap="xs">
-          <Text size="sm">{t('cli.notFound', { path: error.path })}</Text>
-          <Text size="sm">{t('cli.notFoundFix')}</Text>
-        </Stack>
-      </Callout>
-    )
-  }
-  return (
-    <Callout tone="danger" title={t('cli.failedTitle')} icon="error">
-      <Code block>{error.detail}</Code>
-    </Callout>
-  )
-}
-
-function AgentRowView({ agent, t }: { agent: AgentRow; t: Translate }) {
-  const name = agent.task ?? agent.title ?? agent.agent ?? 'agent'
-  const where = agent.branch && agent.branch !== agent.workspaceName ? `${agent.workspaceName} · ${agent.branch}` : agent.workspaceName
-  return (
-    <Box direction="column" gap="xs" padding="sm" border radius="md">
-      <Row justify="between" gap="xs">
-        <Text weight="medium" truncate>
-          {name}
-        </Text>
-        <Badge tone={STATE_TONE[agent.state]}>{t(`state.${agent.state}`)}</Badge>
-      </Row>
-      <Text size="xs" muted truncate>
-        <RelativeTime at={agent.stateStartedAt} format="short" muted />
-        {` · ${where}`}
-      </Text>
-    </Box>
-  )
-}
-
-function BotsSection({ snap, t }: { snap: Snapshot; t: Translate }) {
-  const bots = snap.bots ?? []
-  const needy = bots.filter((b) => b.counts.needsYou > 0).length
-  const open = (b: BotCard) => b.counts.needsYou + b.counts.inProgress + b.counts.waiting
-  // Bots that need the person first, then the busiest; bots with nothing open share one line.
-  const active = bots
-    .filter((b) => open(b) > 0 || b.error)
-    .sort((a, b) => b.counts.needsYou - a.counts.needsYou || open(b) - open(a) || a.name.localeCompare(b.name))
-  const idle = bots.filter((b) => open(b) === 0 && !b.error)
-  return (
-    <Stack gap="sm">
-      <Heading level={2}>{needy ? t('bots.headingNeeds', { count: needy }) : t('bots.heading')}</Heading>
-      {snap.botsError ? (
-        <CliErrorView error={snap.botsError} t={t} />
-      ) : bots.length === 0 ? (
-        <EmptyState icon="bot" title={t('bots.none')} description={t('bots.noneHint')} />
-      ) : (
-        <Stack gap="sm">
-          {active.map((bot) => (
-            <BotCardView bot={bot} t={t} />
-          ))}
-          {idle.length ? (
-            <Text size="xs" muted>
-              {t('bots.idle', { names: idle.map((b) => (b.paused ? `${b.name} (${t('bots.paused')})` : b.name)).join(', ') })}
-            </Text>
-          ) : null}
-        </Stack>
-      )}
-    </Stack>
-  )
-}
-
-function AgentsSection({ snap, t }: { snap: Snapshot; t: Translate }) {
-  const live = snap.agents.filter((a) => a.state !== 'done')
-  const done = snap.agents.filter((a) => a.state === 'done')
-  return (
-    <Stack gap="sm">
-      <Heading level={2}>{t('agents.heading', { count: live.length })}</Heading>
-      {snap.agentsFailed ? (
-        <Text tone="warning" size="xs">
-          {t('agents.partial', { count: snap.agentsFailed.count })}
-        </Text>
       ) : null}
-      {snap.agents.length === 0 ? (
-        <EmptyState icon="agent" title={t('agents.none')} description={t('agents.noneHint')} />
-      ) : (
+    </ListItem>
+  )
+}
+
+function AgentRowView({ agent }: { agent: AgentView }) {
+  return (
+    <ListItem icon="agent" title={agent.name} description={agent.where}>
+      <Row gap="xs" align="center">
+        <Badge tone={agent.state.tone}>{agent.state.text}</Badge>
+        {/* Orca draws relative times in its own UI language. */}
+        <RelativeTime at={agent.since} format="short" muted />
+      </Row>
+    </ListItem>
+  )
+}
+
+function Sections({ view }: { view: DashboardView }) {
+  const { needs, allClear, cliError, bots, agents } = view
+  return (
+    <Stack gap="lg">
+      {/* What needs the person goes first: it is the reason to open this panel. */}
+      {needs ? (
         <Stack gap="xs">
-          {live.map((agent) => (
-            <AgentRowView agent={agent} t={t} />
+          <Row gap="xs" align="center">
+            <SectionHeading>{needs.heading}</SectionHeading>
+            <Badge tone="warning">{String(needs.total)}</Badge>
+          </Row>
+          <List label={needs.heading}>
+            {needs.items.map((item) => (
+              // The title goes in as text, not the `title` prop, so a long one wraps instead of being cut.
+              <ListItem icon="bell">
+                <Stack gap="none">
+                  <Text size="sm">{item.label}</Text>
+                  <Text size="xs" muted>
+                    {item.bot}
+                  </Text>
+                </Stack>
+              </ListItem>
+            ))}
+          </List>
+          {needs.more.map((line) => (
+            <Text size="xs" muted>
+              {line}
+            </Text>
           ))}
-          {done.length ? (
-            <Collapsible title={t('agents.done', { count: done.length })} defaultOpen={live.length === 0}>
-              <Stack gap="xs">
-                {done.map((agent) => (
-                  <AgentRowView agent={agent} t={t} />
+        </Stack>
+      ) : null}
+      {allClear ? (
+        <Callout tone="success" icon="check" title={allClear.title}>
+          <Text size="sm" muted>
+            {allClear.text}
+          </Text>
+        </Callout>
+      ) : null}
+      {cliError ? (
+        <Callout tone="danger" title={cliError.title} icon="error">
+          <Stack gap="xs">
+            {cliError.lines.map((line) => (
+              <Text size="sm">{line}</Text>
+            ))}
+            {cliError.code ? <Code block>{cliError.code}</Code> : null}
+          </Stack>
+        </Callout>
+      ) : null}
+      {bots ? (
+        <Stack gap="xs">
+          <SectionHeading>{bots.heading}</SectionHeading>
+          {bots.empty ? <EmptyState icon="bot" title={bots.empty.title} description={bots.empty.text} /> : null}
+          {bots.active.length ? (
+            <List label={bots.heading}>
+              {bots.active.map((bot) => (
+                <BotRow bot={bot} />
+              ))}
+            </List>
+          ) : null}
+          {bots.idle ? (
+            <Collapsible title={bots.idle.heading} defaultOpen={bots.active.length === 0}>
+              <List label={bots.idle.heading}>
+                {bots.idle.rows.map((bot) => (
+                  <BotRow bot={bot} />
                 ))}
-              </Stack>
+              </List>
             </Collapsible>
           ) : null}
         </Stack>
-      )}
+      ) : null}
+      <Stack gap="xs">
+        <SectionHeading>{agents.heading}</SectionHeading>
+        {agents.partial ? (
+          <Text tone="warning" size="xs">
+            {agents.partial}
+          </Text>
+        ) : null}
+        {agents.empty ? <EmptyState icon="agent" title={agents.empty.title} description={agents.empty.text} /> : null}
+        {agents.live.length ? (
+          <List label={agents.heading}>
+            {agents.live.map((agent) => (
+              <AgentRowView agent={agent} />
+            ))}
+          </List>
+        ) : null}
+        {agents.noneLive ? (
+          <Text size="sm" muted>
+            {agents.noneLive}
+          </Text>
+        ) : null}
+        {agents.done ? (
+          <Collapsible title={agents.done.heading}>
+            <List label={agents.done.heading}>
+              {agents.done.rows.map((agent) => (
+                <AgentRowView agent={agent} />
+              ))}
+            </List>
+          </Collapsible>
+        ) : null}
+      </Stack>
     </Stack>
   )
 }
@@ -219,35 +209,37 @@ export default function Panel() {
   const error = read(failure)
   return (
     <Stack gap="md">
-      <Row justify="between" gap="xs">
-        <Heading>{t('title')}</Heading>
-        <Row gap="xs">
+      <Row justify="between" align="center" gap="xs">
+        <Stack gap="none">
+          <Text weight="semibold">{t('title')}</Text>
           {snap ? (
             // Orca draws relative times in its own UI language, so no label of ours goes beside it.
             <RelativeTime at={snap.generatedAt} format="short" muted />
           ) : null}
-          <IconButton
-            icon="refresh"
-            label={busy ? t('refreshing') : t('refresh')}
-            tooltip={t('refresh')}
-            disabled={busy}
-            onPress={refresh}
-          />
-        </Row>
+        </Stack>
+        <IconButton
+          icon="refresh"
+          variant="ghost"
+          size="sm"
+          label={busy ? t('refreshing') : t('refresh')}
+          tooltip={t('refresh')}
+          disabled={busy}
+          onPress={refresh}
+        />
       </Row>
       {error ? (
         <Callout tone="danger" title={t('workerFailed')} icon="error">
-          <Code block>{error}</Code>
+          <Stack gap="sm">
+            <Code block>{error}</Code>
+            <Row>
+              <Button size="sm" variant="outline" icon="refresh" disabled={busy} onPress={refresh}>
+                {t('retry')}
+              </Button>
+            </Row>
+          </Stack>
         </Callout>
       ) : null}
-      {!snap ? (
-        error ? null : <Skeleton lines={4} label={t('loading')} />
-      ) : (
-        <Stack gap="lg">
-          <BotsSection snap={snap} t={t} />
-          <AgentsSection snap={snap} t={t} />
-        </Stack>
-      )}
+      {!snap ? (error ? null : <Skeleton lines={6} label={t('loading')} />) : <Sections view={dashboardView(snap, t)} />}
     </Stack>
   )
 }
