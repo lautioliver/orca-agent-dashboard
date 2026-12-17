@@ -10,13 +10,13 @@ test('puts what needs the person first, then each busy bot with its counts, then
   const host = mockHost({ requests: { 'dashboard.get': () => populated, 'dashboard.refresh': () => populated } })
   const view = await mount(panel, { host })
   const tree = JSON.stringify(view.tree())
-  for (const text of ['Needs you', '#7 Approve the release notes draft', 'Docs bot', '2 need you', '3 in progress', '1 waiting', 'Bots · 3', 'Fix the login redirect', 'blocked', 'Live agents · 2', 'Finished · 1', 'Nothing open · 1', 'Weekend bot', 'Paused']) {
+  for (const text of ['Needs you', '#7 Approve the release notes draft', 'Docs bot', '2 need you', '3 in progress', '1 waiting', 'Bots · 3', 'Fix the login redirect', 'blocked', 'Live agents · 3', 'Finished · 1', 'Nothing open · 1', 'Weekend bot', 'Paused']) {
     assert.ok(shows(view, text), text)
   }
   // Order on screen: needs-you list, then bots, then agents.
   const at = (text: string) => tree.indexOf(JSON.stringify(text))
   assert.ok(at('#7 Approve the release notes draft') < at('Bots · 3'), 'needs-you before bots')
-  assert.ok(at('Bots · 3') < at('Live agents · 2'), 'bots before agents')
+  assert.ok(at('Bots · 3') < at('Live agents · 3'), 'bots before agents')
   // A zero count draws no badge.
   assert.ok(!shows(view, '0 waiting'), 'no zero badges')
   assert.ok(!shows(view, '0 in progress'), 'no zero badges')
@@ -98,13 +98,13 @@ test('says how to fix it when the orca CLI cannot be run', async () => {
 test('speaks Spanish when Orca is in Spanish, and the language setting overrides it', async () => {
   const requests = { 'dashboard.get': () => populated, 'dashboard.refresh': () => populated }
   const es = await mount(panel, { host: mockHost({ requests }), locale: 'es-AR' })
-  for (const text of ['Te necesitan', '2 te necesitan', '1 en curso', 'Bots · 3', 'Agentes vivos · 2', 'bloqueado', 'Terminados · 1', 'Sin nada abierto · 1', 'En pausa']) {
+  for (const text of ['Te necesitan', '2 te necesitan', '1 en curso', 'Bots · 3', 'Agentes vivos · 3', 'bloqueado', 'Terminados · 1', 'Sin nada abierto · 1', 'En pausa']) {
     assert.ok(shows(es, text), text)
   }
-  assert.ok(!shows(es, 'Live agents · 2'))
+  assert.ok(!shows(es, 'Live agents · 3'))
   await es.unmount()
   const forced = await mount(panel, { host: mockHost({ requests, settings: { language: 'en' } }), locale: 'es' })
-  assert.ok(shows(forced, 'Live agents · 2'))
+  assert.ok(shows(forced, 'Live agents · 3'))
   await forced.unmount()
 })
 
@@ -127,7 +127,31 @@ test('shows only five needs-you titles and how many more', async () => {
 test('never shows the update time in the future', async () => {
   const ahead = { ...populated, generatedAt: Date.now() + 60_000 }
   const view = await mount(panel, { host: mockHost({ requests: { 'dashboard.get': () => ahead } }) })
-  const at = JSON.parse(JSON.stringify(view.tree()).match(/"type":"RelativeTime","props":\{"at":(\d+)/)![1])
-  assert.ok(at <= Date.now(), 'generatedAt capped to now')
+  assert.ok(shows(view, 'Updated 0 sec. ago'), 'Updated 0 sec. ago')
+  await view.unmount()
+})
+
+test('relative times follow the language setting, not Orca’s', async () => {
+  const requests = { 'dashboard.get': () => populated }
+  // Orca in Spanish, plugin set to English.
+  const en = await mount(panel, { host: mockHost({ requests, settings: { language: 'en' } }), locale: 'es-AR' })
+  assert.ok(shows(en, '3 min. ago'), '3 min. ago')
+  assert.ok(shows(en, 'Updated 20 sec. ago'), 'Updated 20 sec. ago')
+  assert.ok(!JSON.stringify(en.tree()).includes('hace '), 'no Spanish time')
+  assert.ok(!JSON.stringify(en.tree()).includes('"RelativeTime"'), 'not Orca’s RelativeTime, which speaks Orca’s language')
+  await en.unmount()
+  // Orca in English, plugin set to Spanish.
+  const es = await mount(panel, { host: mockHost({ requests, settings: { language: 'es' } }), locale: 'en-US' })
+  assert.ok(shows(es, 'hace 3 min'), 'hace 3 min')
+  assert.ok(shows(es, 'Actualizado hace 20 s'), 'Actualizado hace 20 s')
+  await es.unmount()
+})
+
+test('shows a bot’s worker that runs without a terminal, named after its workspace', async () => {
+  const view = await mount(panel, { host: mockHost({ requests: { 'dashboard.get': () => populated } }) })
+  assert.ok(shows(view, 'Weekly report'), 'Weekly report')
+  assert.ok(shows(view, 'weekly-report · no terminal'), 'weekly-report · no terminal')
+  assert.ok(shows(view, 'last active 40 sec. ago'), 'last active 40 sec. ago')
+  assert.ok(shows(view, 'Live agents · 3'), 'Live agents · 3')
   await view.unmount()
 })

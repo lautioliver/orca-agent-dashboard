@@ -26,6 +26,9 @@ export interface AgentRow {
   state: 'working' | 'blocked' | 'waiting' | 'done'
   stateStartedAt: number
   task: string | null
+  /** `terminal`: from agents.list. `workspace`: a workspace Orca marks working with no terminal
+   * open (a bot's worker, for one), known only from workspace.list; its time is the last activity. */
+  source: 'terminal' | 'workspace'
 }
 
 /** Why bots could not be read; the panel words it in the person's language. */

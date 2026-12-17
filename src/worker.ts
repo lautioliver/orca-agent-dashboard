@@ -121,6 +121,10 @@ export async function readBots(cli: string, run: CliRunner = runCli): Promise<Bo
 
 export async function readAgents(orca: OrcaWorkerApi): Promise<{ agents: AgentRow[]; scanned: number; failed: Snapshot['agentsFailed'] }> {
   const { workspaces } = await orca.host.call('workspace.list', { includeStatus: true })
+  // A workspace that Orca marks working (or waiting for a permission) with no terminal open is
+  // an agent Orca runs outside a terminal, such as a bot's worker: agents.list does not report
+  // those, so they get one row from the workspace's own status.
+  const headless = workspaces.filter((w) => (w.status?.terminalCount ?? 0) === 0 && (w.status?.state === 'working' || w.status?.state === 'permission'))
   const live = workspaces
     .filter((w) => (w.status?.terminalCount ?? 0) > 0)
     .sort((a, b) => (b.status?.lastActivityAt ?? 0) - (a.status?.lastActivityAt ?? 0))
@@ -141,13 +145,30 @@ export async function readAgents(orca: OrcaWorkerApi): Promise<{ agents: AgentRo
           agent: a.agent,
           state: a.state,
           stateStartedAt: a.stateStartedAt,
-          task: a.task?.title ?? null
+          task: a.task?.title ?? null,
+          source: 'terminal'
         })
       }
     } catch (error) {
       failures.push(`${w.name}: ${(error as Error).message}`)
     }
   })
+  for (const w of headless) {
+    rows.push({
+      key: `${w.id}:workspace`,
+      workspaceId: w.id,
+      workspaceName: w.name,
+      branch: w.branch,
+      terminalId: null,
+      title: null,
+      agent: null,
+      state: w.status?.state === 'permission' ? 'waiting' : 'working',
+      // Orca gives the workspace's last activity, not when this state began.
+      stateStartedAt: w.status?.lastActivityAt ?? Date.now(),
+      task: null,
+      source: 'workspace'
+    })
+  }
   const order = { blocked: 0, waiting: 1, working: 2, done: 3 } as const
   rows.sort((a, b) => order[a.state] - order[b.state] || b.stateStartedAt - a.stateStartedAt)
   return {

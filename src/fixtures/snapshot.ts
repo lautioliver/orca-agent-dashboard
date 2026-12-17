@@ -1,10 +1,11 @@
 // Made-up data for tests, checks and screenshots. No real bot, workspace or path.
 import type { Snapshot } from '../protocol'
 
-const now = Date.UTC(2026, 0, 1, 12, 0, 0)
+// Times are relative to when the fixture loads, so checks and screenshots read "3 min ago".
+const now = Date.now()
 
 export const populated: Snapshot = {
-  generatedAt: now,
+  generatedAt: now - 20_000,
   cli: { path: '/Applications/Orca.app/Contents/Resources/bin/orca', source: 'app-bundle' },
   botsError: null,
   bots: [
@@ -46,8 +47,9 @@ export const populated: Snapshot = {
       title: 'claude',
       agent: 'claude',
       state: 'blocked',
-      stateStartedAt: now - 4 * 60_000,
-      task: 'Fix the login redirect'
+      stateStartedAt: now - 3 * 60_000,
+      task: 'Fix the login redirect',
+      source: 'terminal'
     },
     {
       key: 'ws-2:t2',
@@ -58,8 +60,9 @@ export const populated: Snapshot = {
       title: 'codex',
       agent: 'codex',
       state: 'working',
-      stateStartedAt: now - 30_000,
-      task: null
+      stateStartedAt: now - 2 * 3600_000,
+      task: null,
+      source: 'terminal'
     },
     {
       key: 'ws-3:t3',
@@ -70,8 +73,22 @@ export const populated: Snapshot = {
       title: 'claude',
       agent: 'claude',
       state: 'done',
-      stateStartedAt: now - 3 * 3600_000,
-      task: 'Draft the release notes'
+      stateStartedAt: now - 5 * 3600_000,
+      task: 'Draft the release notes',
+      source: 'terminal'
+    },
+    {
+      key: 'ws-4:workspace',
+      workspaceId: 'ws-4',
+      workspaceName: 'Weekly report',
+      branch: 'weekly-report',
+      terminalId: null,
+      title: null,
+      agent: null,
+      state: 'working',
+      stateStartedAt: now - 40_000,
+      task: null,
+      source: 'workspace'
     }
   ],
   agentsFailed: null,

@@ -56,9 +56,9 @@ el `generatedAt` del snapshot avanzó ~3,5 s (1,5 s de debounce + la corrida).
   Si no lo encuentra, cae a `orca` en el PATH, que casi siempre falla, y el panel pide el setting.
 - **Orca remota (SSH/servidor emparejado):** el CLI se corre sin `--environment`, así que lee los
   bots de la Orca local. No probado.
-- **Las sesiones de bots y workers estructurados no aparecen como agentes.** Los 6 agentes
-  listados eran terminales; esta misma sesión (un worker estructurado, trabajando) no apareció
-  en `agents.list`. No lo investigué más.
+- **Las sesiones de bots y workers estructurados no aparecen en `agents.list`.** Los 6 agentes
+  listados eran terminales; esta misma sesión (un worker estructurado, trabajando) no apareció.
+  En la cuarta vuelta se muestran igual a partir de `workspace.list` con estado (ver abajo).
 - No usa `orca bot chats` (último pedido/respuesta por chat) ni muestra PRs vinculados; el
   README original mencionaba PRs.
 - Los títulos de Needs you no son clickeables: abrir el chat del bot necesitaría
@@ -77,7 +77,7 @@ el `generatedAt` del snapshot avanzó ~3,5 s (1,5 s de debounce + la corrida).
   una clave y cambiando un placeholder).
 - Quedan en inglés, porque el manifest no se traduce: título del panel, título del comando,
   texto inicial del ítem de la barra (hasta que el worker lo actualiza) y nombres de settings.
-  Las fechas relativas las dibuja Orca en su propio idioma.
+  Las fechas relativas las dibujaba Orca en su propio idioma (corregido en la cuarta vuelta).
 - Pulido: títulos de Needs you completos (antes se cortaban), máximo 5 por bot con "y N más";
   error de CLI no encontrado con la ruta probada y cómo arreglarlo; agentes terminados en un
   plegable "Terminados · N"; fecha relativa en una sola línea; estados vacíos con texto.
@@ -136,3 +136,29 @@ Recomendación: seguir con el panel lateral. **Decisión de la persona: quedan l
   cambia la UI de Orca desde el CLI, fuera del contrato de plugins.
 - Tocar un agente enfoca su terminal: `terminal.focus` existe en el worker, pero pide `workspace:write`, una
   capacidad nueva (aprobación de la persona).
+
+## Cuarta vuelta: detalles
+
+- **Datos de ejemplo:** `src/fixtures/snapshot.ts` usa horas relativas a cuando se carga
+  (hace 20 s, 3 min, 2 h, 5 h), así que las capturas ya no dicen "hace 350 d".
+- **Un solo rótulo:** la sección es "Te necesitan" / "Needs you" en el panel y en la pestaña
+  (antes cambiaba entre singular y plural según la cuenta). Todos los textos de las dos vistas
+  salen de `src/view.ts`; lo único propio de la pestaña es que el botón de refrescar muestra
+  "Actualizar" junto al ícono (en el panel es solo el ícono, con el mismo texto como etiqueta).
+- **Fechas relativas en el idioma del plugin:** las escribe `relativeTime` (`src/view.ts`, con
+  `Intl.RelativeTimeFormat`) en vez del `RelativeTime` de Orca, que sigue el idioma de Orca. El
+  panel guarda un reloj que avanza cada 30 s (mientras está abierto) y la pestaña se redibuja cada
+  30 s. El encabezado ahora dice "Actualizado hace 20 s". Test: "relative times follow the language
+  setting, not Orca's" (falla si el reloj usa el idioma de Orca).
+- **Workers sin terminal:** `workspace.list({ includeStatus: true })`, que ya se usaba, marca
+  `working` (o `permission`) con `terminalCount: 0` los workspaces donde corre un worker de bot
+  (probado: esta misma sesión y otra aparecieron así). El código los descartaba al filtrar por
+  terminales; ahora cada uno es una fila con el nombre del workspace, "sin terminal" y "última
+  actividad hace N" (Orca no da cuándo empezó ese estado). Sin permisos nuevos. No se sabe cuántos
+  agentes hay en ese workspace ni de qué bot son.
+- **Tema claro:** `orca plugin shot --theme light` pinta Orca con el tema claro que la persona
+  tiene configurado, que es oscuro; no hay forma de elegir otro tema solo para la captura, así
+  que no hay capturas claras.
+- **Pestaña de prueba:** la API no tiene forma de cerrar una pestaña de editor (`terminal.close`
+  cierra terminales, nada más), así que queda abierta en el workspace waspfish hasta que la
+  persona la cierre. Su archivo está en `.orca/` (ignorado por git).

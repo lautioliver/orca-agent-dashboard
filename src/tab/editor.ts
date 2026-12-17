@@ -64,7 +64,8 @@ let failure: string | null = null
 let busy = false
 let language: unknown = 'auto'
 
-const t = () => translator(pickLang(language, orca.locale))
+const lang = () => pickLang(language, orca.locale)
+const t = () => translator(lang())
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, string> = {}, ...children: (Node | string | null)[]) {
   const node = document.createElement(tag)
@@ -86,24 +87,6 @@ function icon(name: keyof typeof ICONS): SVGSVGElement {
 }
 
 const badge = (b: BadgeView) => el('span', { class: `badge ${b.tone}` }, b.text)
-
-/** "5 min ago" in Orca's language, like the panel's RelativeTime. */
-function relative(at: number): HTMLElement {
-  const node = el('span', { class: 'muted small', 'data-at': String(at) })
-  node.textContent = formatRelative(at)
-  return node
-}
-function formatRelative(at: number): string {
-  const seconds = Math.round((at - Date.now()) / 1000)
-  const fmt = new Intl.RelativeTimeFormat(orca.locale, { numeric: 'auto', style: 'short' })
-  const steps: [Intl.RelativeTimeFormatUnit, number][] = [['second', 60], ['minute', 60], ['hour', 24], ['day', 365], ['year', Infinity]]
-  let value = seconds
-  for (const [unit, size] of steps) {
-    if (Math.abs(value) < size) return fmt.format(value, unit)
-    value = Math.round(value / size)
-  }
-  return ''
-}
 
 function list(label: string, rows: HTMLElement[]): HTMLElement {
   return el('ul', { 'aria-label': label }, ...rows)
@@ -134,7 +117,7 @@ function agentRow(agent: AgentView): HTMLElement {
       { class: 'grow' },
       el('div', { class: 'title' }, agent.name),
       el('div', { class: 'muted small' }, agent.where),
-      el('div', { class: 'row' }, badge(agent.state), relative(agent.since))
+      el('div', { class: 'row' }, badge(agent.state), el('span', { class: 'muted small' }, agent.since))
     )
   )
 }
@@ -208,7 +191,8 @@ function sections(view: DashboardView): HTMLElement {
 
 function render(): void {
   const tr = t()
-  document.documentElement.lang = pickLang(language, orca.locale)
+  document.documentElement.lang = lang()
+  const view = snapshot ? dashboardView(snapshot, tr, { now: Date.now(), lang: lang() }) : null
   // Keep which folds are open across redraws.
   const open = new Set(Array.from(root.querySelectorAll('details[open] > summary')).map((s) => s.textContent?.replace(/\d+/g, '') ?? ''))
   const refreshButton = el('button', { type: 'button', 'aria-label': busy ? tr('refreshing') : tr('refresh'), title: tr('refresh') }, icon('refresh'), tr('refresh'))
@@ -217,7 +201,7 @@ function render(): void {
   const header = el(
     'header',
     {},
-    el('div', {}, el('h1', {}, tr('title')), snapshot ? relative(snapshot.generatedAt) : null),
+    el('div', {}, el('h1', {}, tr('title')), view ? el('div', { class: 'muted small' }, tr('updated', { when: view.updated })) : null),
     refreshButton
   )
   const body: (HTMLElement | null)[] = []
@@ -226,7 +210,7 @@ function render(): void {
     retry.addEventListener('click', () => void load('dashboard.refresh'))
     body.push(el('div', { class: 'callout danger', role: 'alert', style: 'margin-bottom:20px' }, el('strong', {}, tr('workerFailed')), el('pre', {}, failure), el('div', { class: 'row', style: 'margin-top:8px' }, retry)))
   }
-  if (snapshot) body.push(sections(dashboardView(snapshot, tr)))
+  if (view) body.push(sections(view))
   else if (!failure) body.push(el('div', { role: 'status', 'aria-label': tr('loading') }, ...Array.from({ length: 6 }, () => el('div', { class: 'skeleton' }))))
   root.replaceChildren(header, ...body.filter((n): n is HTMLElement => n !== null))
   for (const summary of Array.from(root.querySelectorAll('details > summary'))) {
@@ -267,9 +251,7 @@ const readLanguage = () =>
     .catch(() => undefined)
 orca.settings.onDidChange(({ key }) => void (key === 'language' && readLanguage()))
 void readLanguage()
-// Relative times tick on their own, as the panel's do.
-setInterval(() => {
-  for (const node of Array.from(root.querySelectorAll<HTMLElement>('[data-at]'))) node.textContent = formatRelative(Number(node.dataset.at))
-}, 30_000)
+// Relative times are words in the plugin's language: redraw them every 30 s, as the panel does.
+setInterval(render, 30_000)
 render()
 void load('dashboard.get')

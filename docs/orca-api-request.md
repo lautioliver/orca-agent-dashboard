@@ -81,6 +81,11 @@ working. It would help if `agents.list` and `agent.status.changed` included them
 and, if possible, a `kind` such as `'terminal' | 'structured'` plus the bot or coordinator that
 owns them.
 
+Workaround in this plugin: `workspace.list({ includeStatus: true })` marks such a workspace
+`working` (or `permission`) with `terminalCount: 0`, so the dashboard shows one row per workspace,
+named after it, with its `lastActivityAt`. It cannot tell how many agents run there, which bot owns
+them, or when the state began.
+
 ## Notes
 
 - Everything proposed is read-only except the optional `bot.open`.

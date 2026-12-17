@@ -31,7 +31,8 @@ const host = () =>
         truncated: false,
         workspaces: [
           { id: 'ws-1', kind: 'worktree', name: 'fix-login', path: '/x/fix-login', branch: 'fix-login', hostId: 'local', status: { state: 'working', unread: false, terminalCount: 1, lastActivityAt: 2 } },
-          { id: 'ws-2', kind: 'worktree', name: 'idle', path: '/x/idle', branch: 'idle', hostId: 'local', status: { state: 'inactive', unread: false, terminalCount: 0, lastActivityAt: 1 } }
+          { id: 'ws-2', kind: 'worktree', name: 'idle', path: '/x/idle', branch: 'idle', hostId: 'local', status: { state: 'inactive', unread: false, terminalCount: 0, lastActivityAt: 1 } },
+          { id: 'ws-3', kind: 'worktree', name: 'Release notes worker', path: '/x/rn', branch: 'release-notes', hostId: 'local', status: { state: 'working', unread: false, terminalCount: 0, lastActivityAt: 7 } }
         ]
       },
       'agents.list': { agents: [{ terminalId: 't1', title: 'claude', agent: 'claude', state: 'blocked', stateStartedAt: 5, task: { title: 'Fix it' } }] },
@@ -52,9 +53,14 @@ test('builds bot cards from the CLI and agents from the host, and updates the st
   assert.match(broken.error ?? '', /No bot named Broken bot/)
   // Only the workspace with terminals is asked for agents.
   assert.deepEqual(h.callsOf('agents.list'), [{ workspaceId: 'ws-1' }])
-  assert.equal(snap.agents.length, 1)
+  assert.equal(snap.agents.length, 2)
   assert.equal(snap.agents[0].task, 'Fix it')
   assert.equal(snap.agents[0].workspaceName, 'fix-login')
+  // A workspace working with no terminal (a bot's worker) shows from its own status.
+  assert.deepEqual(
+    { name: snap.agents[1].workspaceName, state: snap.agents[1].state, at: snap.agents[1].stateStartedAt, source: snap.agents[1].source },
+    { name: 'Release notes worker', state: 'working', at: 7, source: 'workspace' }
+  )
   assert.equal(worker.posts.at(-1)?.event, 'dashboard.updated')
   const bar = h.callsOf('statusBar.update').at(-1) as { text: string; tone: string }
   assert.equal(bar.text, '1 bot needs you')
@@ -76,7 +82,7 @@ test('reports a missing CLI instead of failing the whole snapshot', async () => 
   const snap = (await worker.request('dashboard.refresh')) as Snapshot
   assert.equal(snap.bots, null)
   assert.deepEqual(snap.botsError, { kind: 'not_found', path: 'orca' })
-  assert.equal(snap.agents.length, 1)
+  assert.equal(snap.agents.length, 2)
   await worker.deactivate()
 })
 

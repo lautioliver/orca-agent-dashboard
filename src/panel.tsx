@@ -14,7 +14,6 @@ import {
   ListItem,
   plugin,
   read,
-  RelativeTime,
   Row,
   set,
   settings,
@@ -33,6 +32,10 @@ const loading = atom(false)
 const failure = atom<string | null>(null)
 /** The `language` setting: 'auto' follows Orca's UI language. */
 const languageSetting = atom<unknown>('auto')
+/** The time relative times are counted from. Orca's RelativeTime ticks by itself but speaks
+ * Orca's language; ours follow the `language` setting, so this clock ticks every 30 s. */
+const clock = atom(Date.now())
+const TICK_MS = 30_000
 
 async function load(name: 'dashboard.get' | 'dashboard.refresh'): Promise<void> {
   set(loading, true)
@@ -51,6 +54,7 @@ const refresh = () => load('dashboard.refresh')
 /** Stores a snapshot. The worker's clock can be a few ms ahead of the panel's, which would read
  * "in 0 s", so the time is capped to now. */
 function receive(next: Snapshot): void {
+  set(clock, Date.now())
   set(snapshot, { ...next, generatedAt: Math.min(next.generatedAt, Date.now()) })
 }
 
@@ -65,6 +69,8 @@ export function setup(ctx: PanelContext): void {
       .catch(() => undefined)
   ctx.subscriptions.push(settings.onDidChange(({ key }) => key === 'language' && readLanguage()))
   readLanguage()
+  const tick = setInterval(() => set(clock, Date.now()), TICK_MS)
+  ctx.signal.addEventListener('abort', () => clearInterval(tick))
   void load('dashboard.get')
 }
 
@@ -91,8 +97,9 @@ function AgentRowView({ agent }: { agent: AgentView }) {
     <ListItem icon="agent" title={agent.name} description={agent.where}>
       <Row gap="xs" align="center">
         <Badge tone={agent.state.tone}>{agent.state.text}</Badge>
-        {/* Orca draws relative times in its own UI language. */}
-        <RelativeTime at={agent.since} format="short" muted />
+        <Text size="xs" muted>
+          {agent.since}
+        </Text>
       </Row>
     </ListItem>
   )
@@ -203,8 +210,10 @@ function Sections({ view }: { view: DashboardView }) {
 }
 
 export default function Panel() {
-  const t = translator(pickLang(read(languageSetting), env.locale))
+  const lang = pickLang(read(languageSetting), env.locale)
+  const t = translator(lang)
   const snap = read(snapshot)
+  const view = snap ? dashboardView(snap, t, { now: read(clock), lang }) : null
   const busy = read(loading)
   const error = read(failure)
   return (
@@ -212,9 +221,10 @@ export default function Panel() {
       <Row justify="between" align="center" gap="xs">
         <Stack gap="none">
           <Text weight="semibold">{t('title')}</Text>
-          {snap ? (
-            // Orca draws relative times in its own UI language, so no label of ours goes beside it.
-            <RelativeTime at={snap.generatedAt} format="short" muted />
+          {view ? (
+            <Text size="xs" muted>
+              {t('updated', { when: view.updated })}
+            </Text>
           ) : null}
         </Stack>
         <IconButton
@@ -239,7 +249,7 @@ export default function Panel() {
           </Stack>
         </Callout>
       ) : null}
-      {!snap ? (error ? null : <Skeleton lines={6} label={t('loading')} />) : <Sections view={dashboardView(snap, t)} />}
+      {!view ? (error ? null : <Skeleton lines={6} label={t('loading')} />) : <Sections view={view} />}
     </Stack>
   )
 }

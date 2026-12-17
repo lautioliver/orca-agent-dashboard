@@ -10,6 +10,10 @@ what each one is doing, plus the agents running in your workspaces.
 - **Live agents** in every workspace with open terminals, blocked and waiting ones first: state
   (`working`, `blocked`, `waiting`, `done`), workspace and branch, and how long it has been in
   that state. Finished ones fold into "Finished · N".
+- **Workers without a terminal**, such as a bot's worker: `agents.list` does not report them, so
+  a workspace that Orca marks *working* (or waiting for a permission) with no terminal open gets
+  one row, named after the workspace, with "no terminal" and its last activity (Orca gives no
+  start time for that state).
 - **Refreshes** when any agent changes status (`agent.status.changed`, debounced), every
   `refreshSeconds` (default 60), and from the refresh button or the
   *Agent Dashboard: Refresh* command.
@@ -26,8 +30,9 @@ status bar and the command, uses the language of the last open panel, else the s
 
 Orca's plugin API has no way to translate a plugin's own strings (language packs translate Orca
 itself), and manifest fields are not translated, so the panel title, the command title, the
-status bar item's initial text and the setting names stay in English. Relative times are drawn
-by Orca in Orca's own language.
+status bar item's initial text and the setting names stay in English. Relative times ("3 min
+ago") are written by the plugin in the same language as the rest, not by Orca's own
+`RelativeTime` (which follows Orca's language); the panel redraws them every 30 seconds.
 
 ## How it gets the data
 
@@ -52,7 +57,7 @@ first).
 | Asks for | Why |
 | --- | --- |
 | `trusted-worker` (Node worker) | to run the `orca` CLI and poll |
-| `workspace:read` | `workspace.list`, `agents.list` per workspace |
+| `workspace:read` | `workspace.list` (with status: also finds workers without a terminal), `agents.list` per workspace |
 | `agent:read` | `agent.status.changed` events |
 | `settings:own` | `language`, `orcaCliPath`, `refreshSeconds` |
 
