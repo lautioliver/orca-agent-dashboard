@@ -129,6 +129,18 @@ function NeedsCard({ item }: { item: NeedsItemView }) {
       <Text size="sm" weight="medium">
         {item.label}
       </Text>
+      {item.ask?.map((decision) => (
+        <Stack gap="xs">
+          <Text size="sm">{decision.prompt}</Text>
+          {decision.options.length ? (
+            <Row gap="xs" wrap>
+              {decision.options.map((option) => (
+                <Badge tone="neutral">{option}</Badge>
+              ))}
+            </Row>
+          ) : null}
+        </Stack>
+      ))}
       <Text size="xs" muted>
         {item.when ? `${item.bot} · ${item.when}` : item.bot}
       </Text>

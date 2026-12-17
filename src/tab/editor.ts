@@ -32,6 +32,7 @@ h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; font-size: 
 .card { display: flex; gap: 10px; padding: 12px 14px; border: 1px solid var(--orca-border); border-radius: calc(var(--orca-radius) + 2px); background: var(--orca-card); }
 .card.warning { border-color: color-mix(in srgb, var(--amber) 45%, transparent); background: color-mix(in srgb, var(--amber) 9%, var(--orca-card)); }
 .card.warning > .icon { color: var(--amber); }
+.ask { margin-top: 6px; overflow-wrap: anywhere; }
 .card .top { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
 .name { font-weight: 600; overflow-wrap: anywhere; }
 .pill { display: inline-flex; flex: none; align-items: center; gap: 4px; height: 20px; padding: 0 8px; border-radius: 999px; font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; background: var(--orca-secondary); color: var(--orca-secondary-foreground); }
@@ -207,7 +208,20 @@ function needsCard(item: NeedsItemView): HTMLElement {
     'li',
     { class: 'card warning' },
     botImage(item.photo, 'bell'),
-    el('div', { class: 'grow' }, el('div', { class: 'title' }, item.label), el('div', { class: 'muted small' }, item.when ? `${item.bot} · ${item.when}` : item.bot))
+    el(
+      'div',
+      { class: 'grow' },
+      el('div', { class: 'title' }, item.label),
+      ...(item.ask ?? []).map((decision) =>
+        el(
+          'div',
+          { class: 'ask' },
+          el('div', {}, decision.prompt),
+          decision.options.length ? el('div', { class: 'row' }, ...decision.options.map((text) => badge({ tone: 'neutral', text }))) : null
+        )
+      ),
+      el('div', { class: 'muted small', style: 'margin-top:4px' }, item.when ? `${item.bot} · ${item.when}` : item.bot)
+    )
   )
 }
 

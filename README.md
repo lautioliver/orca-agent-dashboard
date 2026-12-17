@@ -8,6 +8,11 @@ what each one is doing, plus the agents running in your workspaces.
 - **Needs you first**: every item any bot is waiting on you for, across all bots, as amber
   cards with the bot and when the item last moved (its `lastActivityAt`), at most 5 per bot,
   then "N more". When nothing is waiting, one green line says so.
+- **What the bot asks**: a card whose item has a question (`--ask`, with its `--option`s) shows
+  it under the title, cut short: the first 2 decisions, 140 characters each, and up to 4
+  options as badges, then "+N". The worker reads the item's `question`: its `ask` when the
+  host sends it, else the text Orca writes for it (each question line followed by
+  "   - option" lines), else that text alone. An item with no question keeps its card as is.
 - **Live agents** in every workspace with open terminals, blocked and waiting ones first: state
   (`working` in green, `blocked`, `waiting`, `done`), workspace and branch, and how long it has
   been in that state.

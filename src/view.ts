@@ -2,7 +2,7 @@
 // (src/panel.tsx, Orca's components) and the tab (src/tab/editor.ts, a custom editor page).
 // Order, grouping, counts and every text live here; each entry only draws it.
 import type { Lang, Translate } from './i18n'
-import type { AgentRow, BotCard, CliError, Snapshot } from './protocol'
+import type { AgentRow, BotCard, CliError, ItemQuestion, Snapshot } from './protocol'
 
 /** Needs-you titles shown per bot before "N more". */
 export const MAX_TITLES = 5
@@ -11,8 +11,30 @@ export type Tone = 'neutral' | 'accent' | 'success' | 'warning' | 'danger'
 export type BadgeView = { tone: Tone; text: string }
 /** `avatar` is the bot's photo key (see BotCard.avatar); only the tab draws it. */
 export type BotPhoto = { botId: string; avatar: string | null }
-/** `when` is the item's last activity ("2 min ago"), null when the CLI gave no time. */
-export type NeedsItemView = { key: string; label: string; bot: string; photo: BotPhoto; when: string | null }
+/** A decision the bot asks, kept short: its question line and its first quick replies. */
+export type AskView = { prompt: string; options: string[] }
+/** `when` is the item's last activity ("2 min ago"), null when the CLI gave no time. `ask` is what
+ * the bot asks, null when the item asks nothing. */
+export type NeedsItemView = { key: string; label: string; bot: string; photo: BotPhoto; when: string | null; ask: AskView[] | null }
+
+/** How much of a question a card shows. */
+export const ASK_LIMITS = { decisions: 2, prompt: 140, options: 4 }
+
+const shorten = (text: string, max: number) => {
+  const line = text.replace(/\s+/g, ' ').trim()
+  return line.length > max ? `${line.slice(0, max - 1).trimEnd()}…` : line
+}
+
+/** The question in a few lines: the first decisions, each line cut to a readable length, and at
+ * most a few options with "+N" for the rest. */
+export function askView(question: ItemQuestion | null | undefined): AskView[] | null {
+  if (!question?.length) return null
+  return question.slice(0, ASK_LIMITS.decisions).map((d) => {
+    const extra = d.options.length - ASK_LIMITS.options
+    const options = d.options.slice(0, ASK_LIMITS.options).map((o) => shorten(o, 40))
+    return { prompt: shorten(d.prompt, ASK_LIMITS.prompt), options: extra > 0 ? [...options, `+${extra}`] : options }
+  })
+}
 export type BotView = { key: string; name: string; description: string | null; badges: BadgeView[]; photo: BotPhoto }
 export type AgentView = { key: string; name: string; where: string; state: BadgeView; since: string }
 export type SectionList<T> = { heading: string; rows: T[] }
@@ -135,7 +157,8 @@ export function dashboardView(snap: Snapshot, t: Translate, clock: Clock): Dashb
         label: itemLabel(item),
         bot: b.name,
         photo: { botId: b.id, avatar: b.avatar ?? null },
-        when: item.at === null || item.at === undefined ? null : relativeTime(item.at, clock.now, clock.lang)
+        when: item.at === null || item.at === undefined ? null : relativeTime(item.at, clock.now, clock.lang),
+        ask: askView(item.question)
       }))
       .filter((item) => matches(query, item.label, item.bot))
   )

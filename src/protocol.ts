@@ -4,6 +4,11 @@ export {}
 /** Bot item statuses as `orca bot item list` reports them. */
 export type ItemStatus = 'needs_you' | 'in_progress' | 'waiting' | 'planned' | 'done' | 'cancelled'
 
+/** What a needs-you item asks the person: each decision with its quick-reply labels. Read from
+ * the item's `question` (`--ask` / `--option`); a question without decisions is one entry with
+ * its text and no options. null when the item asks nothing. */
+export type ItemQuestion = { prompt: string; options: string[] }[]
+
 export interface BotCard {
   id: string
   name: string
@@ -11,7 +16,7 @@ export interface BotCard {
   counts: { needsYou: number; inProgress: number; waiting: number }
   /** The items that need the person, newest change first. `at` is the item's last activity
    * (`lastActivityAt` from `orca bot item list`), null when the CLI gave none. */
-  needsYou: { number: number | null; title: string; at: number | null }[]
+  needsYou: { number: number | null; title: string; at: number | null; question: ItemQuestion | null }[]
   /** Set when this bot's items could not be read; the card still shows. */
   error: string | null
   /** Changes when the bot's uploaded photo does; null for a mascot or no photo. The tab asks

@@ -119,7 +119,7 @@ test('asks the worker with the panel locale, so the status bar matches', async (
 })
 
 test('shows only five needs-you titles and how many more', async () => {
-  const many = { ...populated, bots: [{ ...populated.bots![0], counts: { needsYou: 8, inProgress: 0, waiting: 0 }, needsYou: Array.from({ length: 8 }, (_, i) => ({ number: i + 1, title: `Item ${i + 1}`, at: null })) }] }
+  const many = { ...populated, bots: [{ ...populated.bots![0], counts: { needsYou: 8, inProgress: 0, waiting: 0 }, needsYou: Array.from({ length: 8 }, (_, i) => ({ number: i + 1, title: `Item ${i + 1}`, at: null, question: null })) }] }
   const view = await mount(panel, { host: mockHost({ requests: { 'dashboard.get': () => many } }) })
   assert.ok(shows(view, '#5 Item 5'), '#5 Item 5')
   assert.ok(!shows(view, '#6 Item 6'), 'no #6')
@@ -206,5 +206,30 @@ test('the filter only narrows what is listed, and says when nothing matches', as
   await view.press({ label: 'Filter' })
   assert.ok(shows(view, 'Docs bot') && shows(view, 'Fix the login redirect'))
   assert.deepEqual(view.refusals, [])
+  await view.unmount()
+})
+
+test('a needs-you card shows the question the bot asks and its options, and stays as it was without one', async () => {
+  const view = await mount(panel, { host: mockHost({ requests: { 'dashboard.get': () => populated } }) })
+  const cards = view.findAll({ type: 'Box' }).filter((box) => box.props.background === 'warning' && box.props.radius === 'md')
+  const asking = cards.find((card) => card.text.includes('#7 Approve the release notes draft'))
+  assert.ok(asking, 'card #7')
+  assert.equal(asking.text, '#7 Approve the release notes draft Publish it with the known issues section, or wait for QA? Publish now Wait for QA Docs bot · 2 min. ago')
+  const quiet = cards.find((card) => card.text.includes('#5 Pick a name'))
+  assert.ok(quiet, 'card #5')
+  assert.equal(quiet.text, '#5 Pick a name for the new guide, the one that explains how to set up a bot from scratch Docs bot · 25 min. ago')
+  await view.unmount()
+})
+
+test('a long question is cut to a readable length, with at most four options and "+N"', async () => {
+  const long = 'Should the guide cover every bot setting, including the advanced ones that most people never change, or only the basics? '.repeat(2)
+  const options = ['One', 'Two', 'Three', 'Four', 'Five', 'Six']
+  const snap = { ...populated, bots: [{ ...populated.bots![0], needsYou: [{ ...populated.bots![0].needsYou[0], question: [{ prompt: long, options }] }] }] }
+  const view = await mount(panel, { host: mockHost({ requests: { 'dashboard.get': () => snap } }) })
+  const tree = JSON.stringify(view.tree())
+  assert.ok(!tree.includes(JSON.stringify(long.trim())), 'not the whole question')
+  assert.ok(tree.includes('…"'), 'cut with an ellipsis')
+  for (const text of ['One', 'Four', '+2']) assert.ok(shows(view, text), text)
+  assert.ok(!shows(view, 'Five'), 'no fifth option')
   await view.unmount()
 })

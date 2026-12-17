@@ -1,11 +1,11 @@
 // Runs the worker over a mock host with a fake orca CLI: no real CLI or bot is touched.
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
-import { CliNotFound, deactivate, resolveCli, start } from './worker'
+import { CliNotFound, deactivate, readQuestion, resolveCli, start } from './worker'
 import type { Snapshot } from './protocol'
 
 const items: Record<string, unknown> = {
   'Docs bot': {
-    items: [{ number: 7, title: 'Approve the release notes draft', status: 'needs_you', lastActivityAt: 1_700_000_000_000 }],
+    items: [{ number: 7, title: 'Approve the release notes draft', status: 'needs_you', lastActivityAt: 1_700_000_000_000, question: { eventId: 'e1', text: 'Ship it?\n   - Yes\n   - No' } }],
     counts: { needs_you: 1, in_progress: 2, waiting: 1, done: 9 }
   },
   'Triage bot': { items: [], counts: { in_progress: 1 } }
@@ -48,7 +48,7 @@ test('builds bot cards from the CLI and agents from the host, and updates the st
   assert.equal(snap.botsError, null)
   const [docs, triage, broken] = snap.bots ?? []
   assert.deepEqual(docs.counts, { needsYou: 1, inProgress: 2, waiting: 1 })
-  assert.deepEqual(docs.needsYou, [{ number: 7, title: 'Approve the release notes draft', at: 1_700_000_000_000 }])
+  assert.deepEqual(docs.needsYou, [{ number: 7, title: 'Approve the release notes draft', at: 1_700_000_000_000, question: [{ prompt: 'Ship it?', options: ['Yes', 'No'] }] }])
   assert.deepEqual(triage.counts, { needsYou: 0, inProgress: 1, waiting: 0 })
   assert.match(broken.error ?? '', /No bot named Broken bot/)
   // Only the workspace with terminals is asked for agents.
@@ -133,4 +133,24 @@ test('looks for bots in Orca’s data folder, then ~/.orca', async () => {
   assert.deepEqual(botsDirs({ ORCA_USER_DATA_PATH: '/data/orca' }, '/home/x'), ['/data/orca/bots', '/home/x/.orca/bots'])
   assert.deepEqual(botsDirs({}, '/home/x'), ['/home/x/.orca/bots'])
   assert.deepEqual(botsDirs({ ORCA_USER_DATA_PATH: '/home/x/.orca' }, '/home/x'), ['/home/x/.orca/bots'])
+})
+
+test('reads what an item asks: the ask itself, the text Orca writes for it, or plain text', () => {
+  // A host that sends the ask: its decisions and option labels.
+  assert.deepEqual(
+    readQuestion({ eventId: 'e', text: 'ignored', ask: { context: 'QA is out.', questions: [{ prompt: 'Merge now?', options: [{ label: 'Merge', detail: 'today' }, { label: 'Wait' }], recommended: 1 }] } }),
+    [{ prompt: 'Merge now?', options: ['Merge', 'Wait'] }]
+  )
+  // The text Orca writes for an ask: context, then each decision with "   - label" lines.
+  const text = 'The reviewer is out until Monday.\n\n1. Merge without the review?\n   - Merge now\n   - Wait for Monday (recommended): safer\n\n2. Tag a release?\n   - Yes\n   - No'
+  assert.deepEqual(readQuestion({ eventId: 'e', text }), [
+    { prompt: 'Merge without the review?', options: ['Merge now', 'Wait for Monday'] },
+    { prompt: 'Tag a release?', options: ['Yes', 'No'] }
+  ])
+  // A question with no options is its text.
+  assert.deepEqual(readQuestion({ eventId: 'e', text: 'Which logo do you prefer?' }), [{ prompt: 'Which logo do you prefer?', options: [] }])
+  // No question.
+  assert.equal(readQuestion(null), null)
+  assert.equal(readQuestion(undefined), null)
+  assert.equal(readQuestion({ eventId: 'e', text: '  ' }), null)
 })

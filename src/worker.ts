@@ -8,7 +8,7 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import type { AgentRow, BotCard, CliError, Snapshot } from './protocol'
+import type { AgentRow, BotCard, CliError, ItemQuestion, Snapshot } from './protocol'
 import { botsDirs, findAvatars, readAvatar, type AvatarFile } from './avatars'
 import { pickLang, translator, type Lang } from './i18n'
 
@@ -69,7 +69,34 @@ export const runCli: CliRunner = (cli, args) =>
     )
   })
 
-type RawItem = { number?: number; title?: string; status?: string; lastActivityAt?: number }
+type RawItem = { number?: number; title?: string; status?: string; lastActivityAt?: number; question?: unknown }
+
+/** The decisions an item's `question` holds. Newer hosts send the ask itself (`ask.questions`, each
+ * with `prompt` and `options[].label`); every host sends `text`, where Orca writes the context, then
+ * each decision as its question line followed by one "   - label" line per option. Without
+ * either, the text alone is the question. */
+export function readQuestion(raw: unknown): ItemQuestion | null {
+  if (!raw || typeof raw !== 'object') return null
+  const q = raw as { text?: unknown; ask?: { questions?: unknown } }
+  if (Array.isArray(q.ask?.questions)) {
+    const decisions = q.ask.questions
+      .map((d: { prompt?: unknown; options?: unknown }) => ({
+        prompt: typeof d?.prompt === 'string' ? d.prompt.trim() : '',
+        options: Array.isArray(d?.options) ? d.options.map((o: { label?: unknown }) => (typeof o?.label === 'string' ? o.label.trim() : '')).filter(Boolean) : []
+      }))
+      .filter((d) => d.prompt)
+    if (decisions.length) return decisions
+  }
+  const text = typeof q.text === 'string' ? q.text.trim() : ''
+  if (!text) return null
+  const OPTION = /^\s+- (.+?)(?: \(recommended\))?(?:: .*)?$/
+  const decisions = text
+    .split(/\n\s*\n/)
+    .map((block) => block.split('\n').filter((line) => line.trim()))
+    .filter((lines) => lines.length > 1 && lines.slice(1).every((line) => OPTION.test(line)))
+    .map(([head, ...rest]) => ({ prompt: head.trim().replace(/^\d+\.\s+/, ''), options: rest.map((line) => line.match(OPTION)![1].trim()) }))
+  return decisions.length ? decisions : [{ prompt: text, options: [] }]
+}
 type RawBot = { id: string; name: string; paused?: boolean }
 
 async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
@@ -115,7 +142,8 @@ export async function readBots(cli: string, run: CliRunner = runCli): Promise<Bo
         .map((item) => ({
           number: item.number ?? null,
           title: item.title?.trim() ?? '',
-          at: typeof item.lastActivityAt === 'number' ? item.lastActivityAt : null
+          at: typeof item.lastActivityAt === 'number' ? item.lastActivityAt : null,
+          question: readQuestion(item.question)
         }))
     } catch (error) {
       card.error = (error as Error).message
