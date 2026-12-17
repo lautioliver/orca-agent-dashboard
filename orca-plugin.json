@@ -1,0 +1,67 @@
+{
+  "manifestVersion": 2,
+  "id": "agent-dashboard",
+  "name": "Agent Dashboard",
+  "version": "0.1.0",
+  "description": "A sidebar panel with every Orca bot (items that need you, in progress, waiting) and every live agent with its state and workspace.",
+  "engines": {
+    "orca": ">=1.4.259"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "agent-dashboard",
+        "title": "Agent Dashboard",
+        "icon": "bot",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ],
+    "commands": [
+      {
+        "id": "refresh",
+        "title": "Agent Dashboard: Refresh"
+      }
+    ],
+    "events": [
+      {
+        "on": "agent.status.changed"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "needs-you",
+        "text": "Bots: …",
+        "icon": "bot",
+        "tooltip": "Agent Dashboard: bots that need you",
+        "command": "refresh"
+      }
+    ],
+    "settings": [
+      {
+        "key": "orcaCliPath",
+        "title": "orca CLI path",
+        "description": "Leave empty to use the CLI inside the running Orca app, then `orca` on PATH.",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "key": "refreshSeconds",
+        "title": "Refresh every (seconds)",
+        "description": "How often the worker re-reads bot items between agent status changes. 0 turns polling off; the minimum is 15.",
+        "type": "integer",
+        "default": 60,
+        "minimum": 0,
+        "maximum": 3600
+      }
+    ]
+  },
+  "capabilities": [
+    { "kind": "workspace:read" },
+    { "kind": "agent:read" },
+    { "kind": "settings:own" }
+  ]
+}

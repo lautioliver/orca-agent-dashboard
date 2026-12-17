@@ -1,0 +1,55 @@
+// The panel <-> worker contract, declared once: src/panel.tsx and src/worker.ts both read it.
+export {}
+
+/** Bot item statuses as `orca bot item list` reports them. */
+export type ItemStatus = 'needs_you' | 'in_progress' | 'waiting' | 'planned' | 'done' | 'cancelled'
+
+export interface BotCard {
+  id: string
+  name: string
+  paused: boolean
+  counts: { needsYou: number; inProgress: number; waiting: number }
+  /** Titles of the items that need the person, newest change first. */
+  needsYou: { number: number | null; title: string }[]
+  /** Set when this bot's items could not be read; the card still shows. */
+  error: string | null
+}
+
+export interface AgentRow {
+  key: string
+  workspaceId: string
+  workspaceName: string
+  branch: string | null
+  terminalId: string | null
+  title: string | null
+  agent: string | null
+  state: 'working' | 'blocked' | 'waiting' | 'done'
+  stateStartedAt: number
+  task: string | null
+}
+
+export interface Snapshot {
+  generatedAt: number
+  /** null when the orca CLI could not be run: `botsError` says why. */
+  bots: BotCard[] | null
+  botsError: string | null
+  /** Which orca CLI the worker ran, and how it found it. */
+  cli: { path: string; source: 'setting' | 'app-bundle' | 'path' } | null
+  agents: AgentRow[]
+  agentsError: string | null
+  /** Workspaces with open terminals that were asked for agents (capped). */
+  workspacesScanned: number
+}
+
+declare module 'orca' {
+  interface PluginRequests {
+    /** The last snapshot, or a fresh one when there is none yet. */
+    'dashboard.get': { output: Snapshot }
+    /** Rebuilds the snapshot now and posts it to every open panel. */
+    'dashboard.refresh': { output: Snapshot }
+  }
+  interface PluginPanelEvents {
+    /** Posted to every open panel after each rebuild. */
+    'dashboard.updated': Snapshot
+  }
+}

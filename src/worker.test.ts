@@ -1,0 +1,83 @@
+// Runs the worker over a mock host with a fake orca CLI: no real CLI or bot is touched.
+import { assert, mockHost, mountWorker, test } from 'orca/testing'
+import { deactivate, resolveCli, start } from './worker'
+import type { Snapshot } from './protocol'
+
+const items: Record<string, unknown> = {
+  'Docs bot': {
+    items: [{ number: 7, title: 'Approve the release notes draft', status: 'needs_you' }],
+    counts: { needs_you: 1, in_progress: 2, waiting: 1, done: 9 }
+  },
+  'Triage bot': { items: [], counts: { in_progress: 1 } }
+}
+
+function fakeCli(calls: string[][]) {
+  return async (_cli: string, args: string[]) => {
+    calls.push(args)
+    if (args.join(' ') === 'bot list') return { bots: [{ id: 'b1', name: 'Docs bot' }, { id: 'b2', name: 'Triage bot' }, { id: 'b3', name: 'Broken bot' }] }
+    if (args[0] === 'bot' && args[1] === 'item') {
+      const name = args[args.indexOf('--bot') + 1]
+      if (!(name in items)) throw new Error('invalid_argument: No bot named ' + name)
+      return items[name]
+    }
+    throw new Error('unexpected ' + args.join(' '))
+  }
+}
+
+const host = () =>
+  mockHost({
+    results: {
+      'workspace.list': {
+        truncated: false,
+        workspaces: [
+          { id: 'ws-1', kind: 'worktree', name: 'fix-login', path: '/x/fix-login', branch: 'fix-login', hostId: 'local', status: { state: 'working', unread: false, terminalCount: 1, lastActivityAt: 2 } },
+          { id: 'ws-2', kind: 'worktree', name: 'idle', path: '/x/idle', branch: 'idle', hostId: 'local', status: { state: 'inactive', unread: false, terminalCount: 0, lastActivityAt: 1 } }
+        ]
+      },
+      'agents.list': { agents: [{ terminalId: 't1', title: 'claude', agent: 'claude', state: 'blocked', stateStartedAt: 5, task: { title: 'Fix it' } }] },
+      'statusBar.update': { ok: true }
+    }
+  })
+
+test('builds bot cards from the CLI and agents from the host, and updates the status bar', async () => {
+  const calls: string[][] = []
+  const h = host()
+  const worker = await mountWorker({ default: (orca) => start(orca, { run: fakeCli(calls) }), deactivate }, { host: h, events: ['agent.status.changed'], commands: ['refresh'] })
+  const snap = (await worker.request('dashboard.refresh')) as Snapshot
+  assert.equal(snap.botsError, null)
+  const [docs, triage, broken] = snap.bots ?? []
+  assert.deepEqual(docs.counts, { needsYou: 1, inProgress: 2, waiting: 1 })
+  assert.deepEqual(docs.needsYou, [{ number: 7, title: 'Approve the release notes draft' }])
+  assert.deepEqual(triage.counts, { needsYou: 0, inProgress: 1, waiting: 0 })
+  assert.match(broken.error ?? '', /No bot named Broken bot/)
+  // Only the workspace with terminals is asked for agents.
+  assert.deepEqual(h.callsOf('agents.list'), [{ workspaceId: 'ws-1' }])
+  assert.equal(snap.agents.length, 1)
+  assert.equal(snap.agents[0].task, 'Fix it')
+  assert.equal(snap.agents[0].workspaceName, 'fix-login')
+  assert.equal(worker.posts.at(-1)?.event, 'dashboard.updated')
+  const bar = h.callsOf('statusBar.update').at(-1) as { text: string; tone: string }
+  assert.equal(bar.text, '1 bot needs you')
+  assert.equal(bar.tone, 'warning')
+  assert.deepEqual(worker.refusals, [])
+  await worker.deactivate()
+})
+
+test('reports a missing CLI instead of failing the whole snapshot', async () => {
+  const worker = await mountWorker(
+    { default: (orca) => start(orca, { run: async () => { throw new Error('orca CLI not found (orca)') } }), deactivate },
+    { host: host(), events: ['agent.status.changed'], commands: ['refresh'] }
+  )
+  const snap = (await worker.request('dashboard.refresh')) as Snapshot
+  assert.equal(snap.bots, null)
+  assert.equal(snap.botsError, 'orca CLI not found (orca)')
+  assert.equal(snap.agents.length, 1)
+  await worker.deactivate()
+})
+
+test('resolveCli prefers the setting, then the app bundle, then PATH', () => {
+  assert.deepEqual(resolveCli(' /opt/orca ', '/App/Resources', () => true), { path: '/opt/orca', source: 'setting' })
+  assert.deepEqual(resolveCli('', '/App/Resources', (p) => p === '/App/Resources/bin/orca'), { path: '/App/Resources/bin/orca', source: 'app-bundle' })
+  assert.deepEqual(resolveCli(undefined, '/App/Resources', () => false), { path: 'orca', source: 'path' })
+  assert.deepEqual(resolveCli(undefined, undefined), { path: 'orca', source: 'path' })
+})
