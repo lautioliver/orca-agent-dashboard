@@ -9,8 +9,10 @@ export const MAX_TITLES = 5
 
 export type Tone = 'neutral' | 'accent' | 'success' | 'warning' | 'danger'
 export type BadgeView = { tone: Tone; text: string }
-export type NeedsItemView = { key: string; label: string; bot: string }
-export type BotView = { key: string; name: string; description: string | null; badges: BadgeView[] }
+/** `avatar` is the bot's photo key (see BotCard.avatar); only the tab draws it. */
+export type BotPhoto = { botId: string; avatar: string | null }
+export type NeedsItemView = { key: string; label: string; bot: string; photo: BotPhoto }
+export type BotView = { key: string; name: string; description: string | null; badges: BadgeView[]; photo: BotPhoto }
 export type AgentView = { key: string; name: string; where: string; state: BadgeView; since: string }
 export type SectionList<T> = { heading: string; rows: T[] }
 
@@ -78,7 +80,7 @@ function botView(bot: BotCard, t: Translate): BotView {
   if (inProgress) badges.push({ tone: 'accent', text: t('bots.inProgress', { count: inProgress }) })
   if (waiting) badges.push({ tone: 'neutral', text: t('bots.waiting', { count: waiting }) })
   const description = bot.error ? t('bots.itemsError', { detail: bot.error }) : bot.paused ? t('bots.paused') : null
-  return { key: bot.id, name: bot.name, description, badges }
+  return { key: bot.id, name: bot.name, description, badges, photo: { botId: bot.id, avatar: bot.avatar ?? null } }
 }
 
 type Clock = { now: number; lang: Lang }
@@ -113,7 +115,12 @@ export function dashboardView(snap: Snapshot, t: Translate, clock: Clock): Dashb
           heading: t('needs.heading'),
           total,
           items: needy.flatMap((b) =>
-            b.needsYou.slice(0, MAX_TITLES).map((item, i) => ({ key: `${b.id}:${item.number ?? i}`, label: itemLabel(item), bot: b.name }))
+            b.needsYou.slice(0, MAX_TITLES).map((item, i) => ({
+              key: `${b.id}:${item.number ?? i}`,
+              label: itemLabel(item),
+              bot: b.name,
+              photo: { botId: b.id, avatar: b.avatar ?? null }
+            }))
           ),
           more: needy
             .map((b) => ({ bot: b.name, count: b.counts.needsYou - Math.min(b.needsYou.length, MAX_TITLES) }))

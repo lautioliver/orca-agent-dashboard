@@ -9,6 +9,7 @@ import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { AgentRow, BotCard, CliError, Snapshot } from './protocol'
+import { botsDirs, findAvatars, readAvatar, type AvatarFile } from './avatars'
 import { pickLang, translator, type Lang } from './i18n'
 
 const STATUS_ITEM = 'needs-you'
@@ -186,7 +187,10 @@ export default function activate(orca: OrcaWorkerApi): void {
 }
 
 /** `activate` with the CLI runner and app path injectable, for tests. */
-export function start(orca: OrcaWorkerApi, deps: { run?: CliRunner; resourcesPath?: string; systemLocale?: string } = {}): void {
+export function start(
+  orca: OrcaWorkerApi,
+  deps: { run?: CliRunner; resourcesPath?: string; systemLocale?: string; botsDirs?: string[] } = {}
+): void {
   const run = deps.run ?? runCli
   const resourcesPath = deps.resourcesPath ?? (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath
   let last: Snapshot | null = null
@@ -194,6 +198,8 @@ export function start(orca: OrcaWorkerApi, deps: { run?: CliRunner; resourcesPat
   let again = false
   let debounce: ReturnType<typeof setTimeout> | null = null
   let poll: ReturnType<typeof setInterval> | null = null
+  /** Bot id → uploaded photo, from the last build. */
+  let avatars = new Map<string, AvatarFile>()
 
   async function build(): Promise<Snapshot> {
     const settingPath = await orca.settings.get('orcaCliPath').catch(() => undefined)
@@ -203,8 +209,12 @@ export function start(orca: OrcaWorkerApi, deps: { run?: CliRunner; resourcesPat
         (value) => ({ value, error: null as CliError | null }),
         (error: unknown) => ({ value: null, error: cliError(error) })
       ),
-      readAgents(orca).catch((error: Error) => ({ agents: [], scanned: 0, failed: { count: 0, detail: error.message } }))
+      readAgents(orca).catch((error: Error) => ({ agents: [], scanned: 0, failed: { count: 0, detail: error.message } })),
+      findAvatars(deps.botsDirs ?? botsDirs())
+        .then((found) => (avatars = found))
+        .catch(() => undefined)
     ])
+    for (const bot of bots.value ?? []) bot.avatar = avatars.get(bot.id)?.key ?? null
     return {
       generatedAt: Date.now(),
       bots: bots.value,
@@ -295,6 +305,11 @@ export function start(orca: OrcaWorkerApi, deps: { run?: CliRunner; resourcesPat
       if (last) void updateStatusBar(last)
     }
   }
+  orca.panels.handle('dashboard.avatar', async ({ botId, key }) => {
+    const file = avatars.get(botId)
+    if (!file || file.key !== key) return { dataUrl: null }
+    return { dataUrl: await readAvatar(file).catch(() => null) }
+  })
   orca.panels.handle('dashboard.get', async (input) => {
     notePanel(input)
     return last ?? refresh()

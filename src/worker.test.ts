@@ -43,7 +43,7 @@ const host = () =>
 test('builds bot cards from the CLI and agents from the host, and updates the status bar', async () => {
   const calls: string[][] = []
   const h = host()
-  const worker = await mountWorker({ default: (orca) => start(orca, { run: fakeCli(calls), systemLocale: 'en-US' }), deactivate }, { host: h, events: ['agent.status.changed'], commands: ['refresh'] })
+  const worker = await mountWorker({ default: (orca) => start(orca, { run: fakeCli(calls), systemLocale: 'en-US', botsDirs: [] }), deactivate }, { host: h, events: ['agent.status.changed'], commands: ['refresh'] })
   const snap = (await worker.request('dashboard.refresh')) as Snapshot
   assert.equal(snap.botsError, null)
   const [docs, triage, broken] = snap.bots ?? []
@@ -76,7 +76,7 @@ test('builds bot cards from the CLI and agents from the host, and updates the st
 
 test('reports a missing CLI instead of failing the whole snapshot', async () => {
   const worker = await mountWorker(
-    { default: (orca) => start(orca, { run: async () => { throw new CliNotFound('orca') } }), deactivate },
+    { default: (orca) => start(orca, { run: async () => { throw new CliNotFound('orca') }, botsDirs: [] }), deactivate },
     { host: host(), events: ['agent.status.changed'], commands: ['refresh'] }
   )
   const snap = (await worker.request('dashboard.refresh')) as Snapshot
@@ -91,4 +91,46 @@ test('resolveCli prefers the setting, then the app bundle, then PATH', () => {
   assert.deepEqual(resolveCli('', '/App/Resources', (p) => p === '/App/Resources/bin/orca'), { path: '/App/Resources/bin/orca', source: 'app-bundle' })
   assert.deepEqual(resolveCli(undefined, '/App/Resources', () => false), { path: 'orca', source: 'path' })
   assert.deepEqual(resolveCli(undefined, undefined), { path: 'orca', source: 'path' })
+})
+
+test('sends each bot’s uploaded photo key with the snapshot and the photo only on request', async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const root = mkdtempSync(join(tmpdir(), 'agent-dashboard-bots-'))
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('fake image body')])
+  const bot = (folder: string, meta: object, photo?: Buffer) => {
+    mkdirSync(join(root, folder))
+    writeFileSync(join(root, folder, 'bot.json'), JSON.stringify(meta))
+    if (photo) writeFileSync(join(root, folder, 'avatar.png'), photo)
+  }
+  bot('docs', { id: 'b1', avatar: 'upload:abc', avatarRevision: 2 }, png)
+  bot('triage', { id: 'b2', avatar: 'mascot:D1' }, png) // a mascot: Orca draws it, no photo
+  mkdirSync(join(root, 'not-a-bot'))
+  try {
+    const worker = await mountWorker(
+      { default: (orca) => start(orca, { run: fakeCli([]), botsDirs: [join(root, 'missing'), root] }), deactivate },
+      { host: host(), events: ['agent.status.changed'], commands: ['refresh'] }
+    )
+    const snap = (await worker.request('dashboard.refresh')) as Snapshot
+    const [docs, triage, broken] = snap.bots ?? []
+    assert.match(docs.avatar ?? '', /^upload:abc:2:/)
+    assert.equal(triage.avatar, null)
+    assert.equal(broken.avatar, null)
+    assert.ok(!JSON.stringify(snap).includes('base64'), 'no image data in the snapshot')
+    const photo = (await worker.request('dashboard.avatar', { botId: 'b1', key: docs.avatar! })) as { dataUrl: string | null }
+    assert.equal(photo.dataUrl, `data:image/png;base64,${png.toString('base64')}`)
+    assert.deepEqual(await worker.request('dashboard.avatar', { botId: 'b1', key: 'upload:old' }), { dataUrl: null })
+    assert.deepEqual(await worker.request('dashboard.avatar', { botId: 'b2', key: 'mascot:D1' }), { dataUrl: null })
+    await worker.deactivate()
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('looks for bots in Orca’s data folder, then ~/.orca', async () => {
+  const { botsDirs } = await import('./avatars')
+  assert.deepEqual(botsDirs({ ORCA_USER_DATA_PATH: '/data/orca' }, '/home/x'), ['/data/orca/bots', '/home/x/.orca/bots'])
+  assert.deepEqual(botsDirs({}, '/home/x'), ['/home/x/.orca/bots'])
+  assert.deepEqual(botsDirs({ ORCA_USER_DATA_PATH: '/home/x/.orca' }, '/home/x'), ['/home/x/.orca/bots'])
 })

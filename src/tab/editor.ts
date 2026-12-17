@@ -4,7 +4,7 @@
 // custom editors cannot use Orca's components. Colours and fonts come from Orca's theme variables.
 import { pickLang, translator } from '../i18n'
 import type { Snapshot } from '../protocol'
-import { dashboardView, type AgentView, type BadgeView, type BotView, type DashboardView } from '../view'
+import { dashboardView, type BotPhoto, type AgentView, type BadgeView, type BotView, type DashboardView } from '../view'
 
 const style = document.createElement('style')
 style.textContent = `
@@ -24,6 +24,7 @@ ul { list-style: none; margin: 0; padding: 0; border: 1px solid var(--orca-borde
 li { display: flex; gap: 10px; padding: 8px 12px; }
 li + li { border-top: 1px solid var(--orca-border); }
 .icon { flex: none; width: 16px; height: 16px; margin-top: 2px; color: var(--orca-muted-foreground); }
+.avatar { flex: none; width: 20px; height: 20px; margin: 0 -2px; border-radius: 50%; object-fit: cover; background: var(--orca-muted); }
 .grow { min-width: 0; flex: 1; }
 .title { overflow-wrap: anywhere; }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px; }
@@ -92,11 +93,51 @@ function list(label: string, rows: HTMLElement[]): HTMLElement {
   return el('ul', { 'aria-label': label }, ...rows)
 }
 
+// Bot photos: the snapshot carries only a key per photo; each photo is asked for once per key,
+// shrunk to AVATAR_PX and kept here, so a refresh never sends the image again.
+const AVATAR_PX = 64
+const photos = new Map<string, string | null | 'loading'>()
+
+function shrink(dataUrl: string): Promise<string> {
+  return new Promise((resolve) => {
+    const img = new Image()
+    img.onload = () => {
+      const canvas = document.createElement('canvas')
+      canvas.width = canvas.height = AVATAR_PX
+      const ctx = canvas.getContext('2d')
+      if (!ctx) return resolve(dataUrl)
+      ctx.imageSmoothingQuality = 'high'
+      ctx.drawImage(img, 0, 0, AVATAR_PX, AVATAR_PX)
+      resolve(canvas.toDataURL('image/png'))
+    }
+    img.onerror = () => resolve(dataUrl)
+    img.src = dataUrl
+  })
+}
+
+function requestPhoto(photo: BotPhoto & { avatar: string }): void {
+  photos.set(photo.avatar, 'loading')
+  orca.plugin
+    .request('dashboard.avatar', { botId: photo.botId, key: photo.avatar }, { timeoutMs: 30_000 })
+    .then(async ({ dataUrl }) => photos.set(photo.avatar, dataUrl ? await shrink(dataUrl) : null))
+    .catch(() => photos.set(photo.avatar, null))
+    .finally(render)
+}
+
+/** The bot's photo, round, or `fallback` while it loads or when there is none. */
+function botImage(photo: BotPhoto, fallback: keyof typeof ICONS): Element {
+  if (!photo.avatar) return icon(fallback)
+  const cached = photos.get(photo.avatar)
+  if (cached === undefined) requestPhoto({ ...photo, avatar: photo.avatar })
+  if (typeof cached !== 'string' || cached === 'loading') return icon(fallback)
+  return el('img', { class: 'avatar', src: cached, alt: '' })
+}
+
 function botRow(bot: BotView): HTMLElement {
   return el(
     'li',
     {},
-    icon('bot'),
+    botImage(bot.photo, 'bot'),
     el(
       'div',
       { class: 'grow' },
@@ -145,7 +186,7 @@ function sections(view: DashboardView): HTMLElement {
         list(
           needs.heading,
           needs.items.map((item) =>
-            el('li', {}, icon('bell'), el('div', { class: 'grow' }, el('div', { class: 'title' }, item.label), el('div', { class: 'muted small' }, item.bot)))
+            el('li', {}, botImage(item.photo, 'bell'), el('div', { class: 'grow' }, el('div', { class: 'title' }, item.label), el('div', { class: 'muted small' }, item.bot)))
           )
         ),
         ...needs.more.map((line) => el('div', { class: 'muted small', style: 'margin-top:6px' }, line))

@@ -180,5 +180,9 @@ Recomendación: seguir con el panel lateral. **Decisión de la persona: quedan l
 - **Pestaña: sí se puede, sin permisos nuevos.** El worker (trusted-worker) lee `avatar.png` con
   `fs` y la manda en base64; el frame del editor la muestra como `data:image/png`. Probado:
   `.orca/shots/final/avatar-tab-probe.png`. Las mascotas no: no hay archivo que leer.
-- No lo implementé: la persona lo pidió en el panel y en la pestaña, y solo saldría en la pestaña
-  (y solo para fotos subidas). Queda como pregunta.
+- La persona decidió mostrarlas solo en la pestaña. Implementado (`src/avatars.ts`): el worker
+  busca las carpetas de bots en `ORCA_USER_DATA_PATH/bots` y `~/.orca/bots` (como Orca), une cada
+  `bot.json` con el bot por `id` y manda en el snapshot solo una clave por foto (`upload:<id>`,
+  revisión, tamaño y fecha del archivo). La pestaña pide la foto con `dashboard.avatar` una vez
+  por clave, la achica a 64 px con canvas y la guarda en memoria: un refresco no vuelve a mandar
+  los ~400 KB. Archivos de más de 2 MB o que no empiezan como PNG se saltean. El panel no cambia.

@@ -13,6 +13,9 @@ export interface BotCard {
   needsYou: { number: number | null; title: string }[]
   /** Set when this bot's items could not be read; the card still shows. */
   error: string | null
+  /** Changes when the bot's uploaded photo does; null for a mascot or no photo. The tab asks
+   * `dashboard.avatar` for the image itself (the panel cannot draw it). */
+  avatar?: string | null
 }
 
 export interface AgentRow {
@@ -55,6 +58,9 @@ declare module 'orca' {
     'dashboard.get': { input: { locale?: string }; output: Snapshot }
     /** Rebuilds the snapshot now and posts it to every open panel. */
     'dashboard.refresh': { input: { locale?: string }; output: Snapshot }
+    /** A bot's uploaded photo as a PNG data URL, or null. `key` is the one the snapshot gave, so
+     * a stale request gets null instead of another photo. */
+    'dashboard.avatar': { input: { botId: string; key: string }; output: { dataUrl: string | null } }
   }
   interface PluginPanelEvents {
     /** Posted to every open panel after each rebuild. */

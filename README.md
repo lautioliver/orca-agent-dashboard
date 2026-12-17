@@ -96,6 +96,13 @@ put a plugin page in a tab. So:
 - There is no one-click way from the status bar or a command: opening a file needs a path inside
   a workspace and the `workspace:write` access, which this plugin does not ask for.
 
+**Bot photos (tab only).** In the tab, a bot whose photo you uploaded in Orca shows it, small and
+round, on its row and next to its "Needs you" items; bots with a mascot or no photo keep the icon.
+The worker reads `avatar.png` from the bot's folder in Orca's data folder (`ORCA_USER_DATA_PATH`
+or `~/.orca`, under `bots/`). Snapshots carry only a short key per photo; the tab asks for each
+photo once per key and shrinks it to 64 px, so a refresh never sends it again. The sidebar panel
+cannot show them: Orca's `Image` component only takes image files that ship inside the plugin.
+
 Both entries show the same thing: `src/view.ts` works out what to show (order, grouping, counts,
 texts) and `src/panel.tsx` draws it with Orca's components, `src/tab/editor.ts` with HTML styled
 from Orca's theme variables (custom editors cannot use the components).
