@@ -162,3 +162,23 @@ Recomendación: seguir con el panel lateral. **Decisión de la persona: quedan l
 - **Pestaña de prueba:** la API no tiene forma de cerrar una pestaña de editor (`terminal.close`
   cierra terminales, nada más), así que queda abierta en el workspace waspfish hasta que la
   persona la cierre. Su archivo está en `.orca/` (ignorado por git).
+
+## Quinta vuelta: ¿la foto de cada bot? (no implementado)
+
+- **De dónde sale:** `orca bot list --json` no la da (campos: `id`, `name`, `agent`, `paused`,
+  `linked`, `specialty`, `chats`) ni hay otro comando que la dé. Está en la carpeta del bot,
+  dentro de la carpeta de datos de Orca (`~/.orca/bots/<carpeta>/`, la resuelve Orca según su
+  `userData`): `bot.json` trae `avatar`, que es `upload:<id>` (la foto está en `avatar.png`,
+  PNG 512×512 de ~400 KB) o `mascot:<código>` (una mascota dibujada por Orca, sin archivo en esa
+  carpeta; sus imágenes viven dentro de la app). De 6 bots, 3 tienen foto propia y 3 mascota.
+- **Panel: no se puede.** El `Image` de los components panels solo acepta un archivo dentro del
+  plugin: Orca valida `src` con `isPluginDeclarativeImagePath` (rechaza cualquier `esquema:`,
+  `data:` incluido, y más de 512 caracteres). Copiar las fotos dentro de la carpeta del plugin en
+  tiempo de ejecución cambiaría los archivos del plugin instalado (su hash), así que no es camino.
+  Haría falta que Orca acepte en `Image` una imagen que manda el worker (por ejemplo `data:` o un
+  id de un archivo de `storage`), o que el CLI/API de bots dé la foto del bot.
+- **Pestaña: sí se puede, sin permisos nuevos.** El worker (trusted-worker) lee `avatar.png` con
+  `fs` y la manda en base64; el frame del editor la muestra como `data:image/png`. Probado:
+  `.orca/shots/final/avatar-tab-probe.png`. Las mascotas no: no hay archivo que leer.
+- No lo implementé: la persona lo pidió en el panel y en la pestaña, y solo saldría en la pestaña
+  (y solo para fotos subidas). Queda como pregunta.
