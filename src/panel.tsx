@@ -2,16 +2,17 @@
 import {
   atom,
   Badge,
+  Box,
   Button,
   Callout,
   Code,
   Collapsible,
   EmptyState,
   env,
+  Grid,
   Heading,
   IconButton,
-  List,
-  ListItem,
+  Input,
   plugin,
   read,
   Row,
@@ -23,9 +24,9 @@ import {
   type OrcaNode,
   type PanelContext
 } from 'orca'
-import { pickLang, translator } from './i18n'
+import { pickLang, translator, type Lang } from './i18n'
 import type { Snapshot } from './protocol'
-import { dashboardView, type AgentView, type BotView, type DashboardView } from './view'
+import { dashboardView, type AgentView, type BotView, type Chip, type DashboardView, type NeedsItemView } from './view'
 
 const snapshot = atom<Snapshot | null>(null)
 const loading = atom(false)
@@ -36,6 +37,15 @@ const languageSetting = atom<unknown>('auto')
  * Orca's language; ours follow the `language` setting, so this clock ticks every 30 s. */
 const clock = atom(Date.now())
 const TICK_MS = 30_000
+/** The filter: it only narrows what is already listed. */
+const filterOpen = atom(false)
+const query = atom('')
+
+function toggleFilter(): void {
+  const open = !read(filterOpen)
+  set(filterOpen, open)
+  if (!open) set(query, '')
+}
 
 async function load(name: 'dashboard.get' | 'dashboard.refresh'): Promise<void> {
   set(loading, true)
@@ -78,9 +88,65 @@ function SectionHeading({ children }: { children: OrcaNode }) {
   return <Heading level={3}>{children}</Heading>
 }
 
-function BotRow({ bot }: { bot: BotView }) {
+/** The counts at the top: amber for what needs the person, green for what is in progress. */
+function Chips({ chips }: { chips: Chip[] }) {
   return (
-    <ListItem icon="bot" title={bot.name} description={bot.description ?? undefined}>
+    <Box direction="row" wrap gap="xs">
+      {chips.map((chip) => (
+        <Box
+          key={chip.key}
+          direction="row"
+          gap="xs"
+          align="center"
+          paddingX="sm"
+          paddingY="xs"
+          radius="full"
+          border={chip.tone === 'neutral' ? true : chip.tone}
+          background={chip.tone === 'neutral' ? 'card' : chip.tone}
+        >
+          <Text size="sm" weight="semibold">
+            {String(chip.count)}
+          </Text>
+          <Text size="xs">{chip.label}</Text>
+        </Box>
+      ))}
+    </Box>
+  )
+}
+
+/** A card: amber-tinted for what needs the person, the theme's card surface otherwise. */
+function CardBox({ tone, children }: { tone?: 'warning'; children: OrcaNode }) {
+  return (
+    <Box gap="xs" padding="sm" radius="md" border={tone ?? true} background={tone ?? 'card'}>
+      {children}
+    </Box>
+  )
+}
+
+function NeedsCard({ item }: { item: NeedsItemView }) {
+  return (
+    <CardBox tone="warning">
+      <Text size="sm" weight="medium">
+        {item.label}
+      </Text>
+      <Text size="xs" muted>
+        {item.when ? `${item.bot} · ${item.when}` : item.bot}
+      </Text>
+    </CardBox>
+  )
+}
+
+function BotCardView({ bot }: { bot: BotView }) {
+  return (
+    <CardBox>
+      <Text size="sm" weight="semibold">
+        {bot.name}
+      </Text>
+      {bot.description ? (
+        <Text size="xs" muted>
+          {bot.description}
+        </Text>
+      ) : null}
       {bot.badges.length ? (
         <Row gap="xs" wrap>
           {bot.badges.map((b) => (
@@ -88,27 +154,48 @@ function BotRow({ bot }: { bot: BotView }) {
           ))}
         </Row>
       ) : null}
-    </ListItem>
+    </CardBox>
   )
 }
 
-function AgentRowView({ agent }: { agent: AgentView }) {
+function AgentCard({ agent, lang }: { agent: AgentView; lang: Lang }) {
   return (
-    <ListItem icon="agent" title={agent.name} description={agent.where}>
-      <Row gap="xs" align="center">
-        <Badge tone={agent.state.tone}>{agent.state.text}</Badge>
-        <Text size="xs" muted>
-          {agent.since}
+    <CardBox>
+      <Row justify="between" align="start" gap="xs">
+        <Text size="sm" weight="semibold">
+          {agent.name}
         </Text>
+        <Badge tone={agent.state.tone}>{agent.state.text.toLocaleUpperCase(lang)}</Badge>
       </Row>
-    </ListItem>
+      <Text size="xs" muted>
+        {agent.where}
+      </Text>
+      <Text size="xs" muted>
+        {agent.since}
+      </Text>
+    </CardBox>
   )
 }
 
-function Sections({ view }: { view: DashboardView }) {
+function Cards({ children }: { children: OrcaNode }) {
+  return (
+    <Grid columns={1} gap="xs">
+      {children}
+    </Grid>
+  )
+}
+
+/** The same order as the tab: needs-you, live agents, bots, then the folds. */
+function Sections({ view, lang }: { view: DashboardView; lang: Lang }) {
   const { needs, allClear, cliError, bots, agents } = view
   return (
     <Stack gap="lg">
+      {view.summary.length ? <Chips chips={view.summary} /> : null}
+      {view.noMatches ? (
+        <Text size="sm" muted>
+          {view.noMatches}
+        </Text>
+      ) : null}
       {/* What needs the person goes first: it is the reason to open this panel. */}
       {needs ? (
         <Stack gap="xs">
@@ -116,19 +203,11 @@ function Sections({ view }: { view: DashboardView }) {
             <SectionHeading>{needs.heading}</SectionHeading>
             <Badge tone="warning">{String(needs.total)}</Badge>
           </Row>
-          <List label={needs.heading}>
+          <Cards>
             {needs.items.map((item) => (
-              // The title goes in as text, not the `title` prop, so a long one wraps instead of being cut.
-              <ListItem icon="bell">
-                <Stack gap="none">
-                  <Text size="sm">{item.label}</Text>
-                  <Text size="xs" muted>
-                    {item.bot}
-                  </Text>
-                </Stack>
-              </ListItem>
+              <NeedsCard key={item.key} item={item} />
             ))}
-          </List>
+          </Cards>
           {needs.more.map((line) => (
             <Text size="xs" muted>
               {line}
@@ -153,28 +232,6 @@ function Sections({ view }: { view: DashboardView }) {
           </Stack>
         </Callout>
       ) : null}
-      {bots ? (
-        <Stack gap="xs">
-          <SectionHeading>{bots.heading}</SectionHeading>
-          {bots.empty ? <EmptyState icon="bot" title={bots.empty.title} description={bots.empty.text} /> : null}
-          {bots.active.length ? (
-            <List label={bots.heading}>
-              {bots.active.map((bot) => (
-                <BotRow bot={bot} />
-              ))}
-            </List>
-          ) : null}
-          {bots.idle ? (
-            <Collapsible title={bots.idle.heading} defaultOpen={bots.active.length === 0}>
-              <List label={bots.idle.heading}>
-                {bots.idle.rows.map((bot) => (
-                  <BotRow bot={bot} />
-                ))}
-              </List>
-            </Collapsible>
-          ) : null}
-        </Stack>
-      ) : null}
       <Stack gap="xs">
         <SectionHeading>{agents.heading}</SectionHeading>
         {agents.partial ? (
@@ -184,27 +241,53 @@ function Sections({ view }: { view: DashboardView }) {
         ) : null}
         {agents.empty ? <EmptyState icon="agent" title={agents.empty.title} description={agents.empty.text} /> : null}
         {agents.live.length ? (
-          <List label={agents.heading}>
+          <Cards>
             {agents.live.map((agent) => (
-              <AgentRowView agent={agent} />
+              <AgentCard key={agent.key} agent={agent} lang={lang} />
             ))}
-          </List>
+          </Cards>
         ) : null}
         {agents.noneLive ? (
           <Text size="sm" muted>
             {agents.noneLive}
           </Text>
         ) : null}
-        {agents.done ? (
-          <Collapsible title={agents.done.heading}>
-            <List label={agents.done.heading}>
-              {agents.done.rows.map((agent) => (
-                <AgentRowView agent={agent} />
-              ))}
-            </List>
-          </Collapsible>
-        ) : null}
       </Stack>
+      {bots ? (
+        <Stack gap="xs">
+          <SectionHeading>{bots.heading}</SectionHeading>
+          {bots.empty ? <EmptyState icon="bot" title={bots.empty.title} description={bots.empty.text} /> : null}
+          {bots.active.length ? (
+            <Cards>
+              {bots.active.map((bot) => (
+                <BotCardView key={bot.key} bot={bot} />
+              ))}
+            </Cards>
+          ) : null}
+        </Stack>
+      ) : null}
+      {bots?.idle || agents.done ? (
+        <Stack gap="xs">
+          {bots?.idle ? (
+            <Collapsible title={bots.idle.heading} defaultOpen={bots.active.length === 0}>
+              <Cards>
+                {bots.idle.rows.map((bot) => (
+                  <BotCardView key={bot.key} bot={bot} />
+                ))}
+              </Cards>
+            </Collapsible>
+          ) : null}
+          {agents.done ? (
+            <Collapsible title={agents.done.heading}>
+              <Cards>
+                {agents.done.rows.map((agent) => (
+                  <AgentCard key={agent.key} agent={agent} lang={lang} />
+                ))}
+              </Cards>
+            </Collapsible>
+          ) : null}
+        </Stack>
+      ) : null}
     </Stack>
   )
 }
@@ -213,7 +296,8 @@ export default function Panel() {
   const lang = pickLang(read(languageSetting), env.locale)
   const t = translator(lang)
   const snap = read(snapshot)
-  const view = snap ? dashboardView(snap, t, { now: read(clock), lang }) : null
+  const filtering = read(filterOpen)
+  const view = snap ? dashboardView(snap, t, { now: read(clock), lang, query: read(query) }) : null
   const busy = read(loading)
   const error = read(failure)
   return (
@@ -227,16 +311,35 @@ export default function Panel() {
             </Text>
           ) : null}
         </Stack>
-        <IconButton
-          icon="refresh"
-          variant="ghost"
-          size="sm"
-          label={busy ? t('refreshing') : t('refresh')}
-          tooltip={t('refresh')}
-          disabled={busy}
-          onPress={refresh}
-        />
+        <Row gap="xs" align="center">
+          <IconButton
+            icon="filter"
+            variant={filtering ? 'outline' : 'ghost'}
+            size="sm"
+            label={t('filter')}
+            onPress={toggleFilter}
+          />
+          <IconButton
+            icon="refresh"
+            variant="ghost"
+            size="sm"
+            label={busy ? t('refreshing') : t('refresh')}
+            tooltip={t('refresh')}
+            disabled={busy}
+            onPress={refresh}
+          />
+        </Row>
       </Row>
+      {filtering ? (
+        <Input
+          type="search"
+          label={t('filter.label')}
+          labelHidden
+          placeholder={t('filter.placeholder')}
+          value={read(query)}
+          onChange={(value) => set(query, value)}
+        />
+      ) : null}
       {error ? (
         <Callout tone="danger" title={t('workerFailed')} icon="error">
           <Stack gap="sm">
@@ -249,7 +352,7 @@ export default function Panel() {
           </Stack>
         </Callout>
       ) : null}
-      {!view ? (error ? null : <Skeleton lines={6} label={t('loading')} />) : <Sections view={view} />}
+      {!view ? (error ? null : <Skeleton lines={6} label={t('loading')} />) : <Sections view={view} lang={lang} />}
     </Stack>
   )
 }

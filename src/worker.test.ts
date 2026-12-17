@@ -5,7 +5,7 @@ import type { Snapshot } from './protocol'
 
 const items: Record<string, unknown> = {
   'Docs bot': {
-    items: [{ number: 7, title: 'Approve the release notes draft', status: 'needs_you' }],
+    items: [{ number: 7, title: 'Approve the release notes draft', status: 'needs_you', lastActivityAt: 1_700_000_000_000 }],
     counts: { needs_you: 1, in_progress: 2, waiting: 1, done: 9 }
   },
   'Triage bot': { items: [], counts: { in_progress: 1 } }
@@ -48,7 +48,7 @@ test('builds bot cards from the CLI and agents from the host, and updates the st
   assert.equal(snap.botsError, null)
   const [docs, triage, broken] = snap.bots ?? []
   assert.deepEqual(docs.counts, { needsYou: 1, inProgress: 2, waiting: 1 })
-  assert.deepEqual(docs.needsYou, [{ number: 7, title: 'Approve the release notes draft' }])
+  assert.deepEqual(docs.needsYou, [{ number: 7, title: 'Approve the release notes draft', at: 1_700_000_000_000 }])
   assert.deepEqual(triage.counts, { needsYou: 0, inProgress: 1, waiting: 0 })
   assert.match(broken.error ?? '', /No bot named Broken bot/)
   // Only the workspace with terminals is asked for agents.

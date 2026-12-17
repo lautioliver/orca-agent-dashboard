@@ -15,8 +15,8 @@ export const populated: Snapshot = {
       paused: false,
       counts: { needsYou: 2, inProgress: 1, waiting: 0 },
       needsYou: [
-        { number: 7, title: 'Approve the release notes draft' },
-        { number: 5, title: 'Pick a name for the new guide, the one that explains how to set up a bot from scratch' }
+        { number: 7, title: 'Approve the release notes draft', at: now - 2 * 60_000 },
+        { number: 5, title: 'Pick a name for the new guide, the one that explains how to set up a bot from scratch', at: now - 25 * 60_000 }
       ],
       error: null
     },

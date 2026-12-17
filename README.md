@@ -3,13 +3,22 @@
 An Orca plugin (spike, `0.1.0`): a right-sidebar panel (and a tab, see below) that shows every Orca bot you have and
 what each one is doing, plus the agents running in your workspaces.
 
-- **Needs you first**: every item any bot is waiting on you for, across all bots, at the top
-  (at most 5 per bot, then "N more"). When nothing is waiting, one green line says so.
-- **One row per busy bot** with badges for *needs you*, *in progress* and *waiting* (only the
-  counts that are not zero). Bots with nothing open fold into "Nothing open · N".
+- **Counts at the top**: items that need you (amber), items in progress (green), bots and
+  finished agents. A zero count stays grey. The filter does not change them.
+- **Needs you first**: every item any bot is waiting on you for, across all bots, as amber
+  cards with the bot and when the item last moved (its `lastActivityAt`), at most 5 per bot,
+  then "N more". When nothing is waiting, one green line says so.
 - **Live agents** in every workspace with open terminals, blocked and waiting ones first: state
-  (`working`, `blocked`, `waiting`, `done`), workspace and branch, and how long it has been in
-  that state. Finished ones fold into "Finished · N".
+  (`working` in green, `blocked`, `waiting`, `done`), workspace and branch, and how long it has
+  been in that state.
+- **One card per busy bot** with badges for *needs you*, *in progress* and *waiting* (only the
+  counts that are not zero).
+- **Folds at the end**: bots with nothing open ("Nothing open · N") and finished agents
+  ("Finished · N").
+- **Filter**: narrows the cards to the ones whose title, bot, agent or workspace contains what
+  you type (case and accents ignored). It only hides what is already listed.
+- The tab lays the cards out in a grid (2 columns for needs-you and agents, 3 for bots on a
+  wide tab); the sidebar panel uses one column.
 - **Workers without a terminal**, such as a bot's worker: `agents.list` does not report them, so
   a workspace that Orca marks *working* (or waiting for a permission) with no terminal open gets
   one row, named after the workspace, with "no terminal" and its last activity (Orca gives no
@@ -97,7 +106,7 @@ put a plugin page in a tab. So:
   a workspace and the `workspace:write` access, which this plugin does not ask for.
 
 **Bot photos (tab only).** In the tab, a bot whose photo you uploaded in Orca shows it, small and
-round, on its row and next to its "Needs you" items; bots with a mascot or no photo keep the icon.
+round, on its card and on its "Needs you" cards; bots with a mascot or no photo keep the icon.
 The worker reads `avatar.png` from the bot's folder in Orca's data folder (`ORCA_USER_DATA_PATH`
 or `~/.orca`, under `bots/`). Snapshots carry only a short key per photo; the tab asks for each
 photo once per key and shrinks it to 64 px, so a refresh never sends it again. The sidebar panel

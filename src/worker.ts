@@ -69,7 +69,7 @@ export const runCli: CliRunner = (cli, args) =>
     )
   })
 
-type RawItem = { number?: number; title?: string; status?: string }
+type RawItem = { number?: number; title?: string; status?: string; lastActivityAt?: number }
 type RawBot = { id: string; name: string; paused?: boolean }
 
 async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
@@ -112,7 +112,11 @@ export async function readBots(cli: string, run: CliRunner = runCli): Promise<Bo
       }
       card.needsYou = (res.items ?? [])
         .filter((item) => item.status === 'needs_you')
-        .map((item) => ({ number: item.number ?? null, title: item.title?.trim() ?? '' }))
+        .map((item) => ({
+          number: item.number ?? null,
+          title: item.title?.trim() ?? '',
+          at: typeof item.lastActivityAt === 'number' ? item.lastActivityAt : null
+        }))
     } catch (error) {
       card.error = (error as Error).message
     }

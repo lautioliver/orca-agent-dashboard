@@ -6,17 +6,18 @@ import { calm, cliMissing, empty, populated } from './fixtures/snapshot'
 /** Text drawn anywhere: children, or a Card/ListItem title prop. */
 const shows = (view: { tree(): unknown }, text: string) => JSON.stringify(view.tree()).includes(JSON.stringify(text))
 
-test('puts what needs the person first, then each busy bot with its counts, then the live agents', async () => {
+test('puts what needs the person first, then the live agents, then each busy bot with its counts', async () => {
   const host = mockHost({ requests: { 'dashboard.get': () => populated, 'dashboard.refresh': () => populated } })
   const view = await mount(panel, { host })
   const tree = JSON.stringify(view.tree())
-  for (const text of ['Needs you', '#7 Approve the release notes draft', 'Docs bot', '2 need you', '3 in progress', '1 waiting', 'Bots · 3', 'Fix the login redirect', 'blocked', 'Live agents · 3', 'Finished · 1', 'Nothing open · 1', 'Weekend bot', 'Paused']) {
+  for (const text of ['Needs you', '#7 Approve the release notes draft', 'Docs bot', '2 need you', '3 in progress', '1 waiting', 'Bots · 3', 'Fix the login redirect', 'BLOCKED', 'Live agents · 3', 'Finished · 1', 'Nothing open · 1', 'Weekend bot', 'Paused']) {
     assert.ok(shows(view, text), text)
   }
-  // Order on screen: needs-you list, then bots, then agents.
+  // Order on screen, as in the tab: needs-you, live agents, bots, then the folds.
   const at = (text: string) => tree.indexOf(JSON.stringify(text))
-  assert.ok(at('#7 Approve the release notes draft') < at('Bots · 3'), 'needs-you before bots')
-  assert.ok(at('Bots · 3') < at('Live agents · 3'), 'bots before agents')
+  assert.ok(at('#7 Approve the release notes draft') < at('Live agents · 3'), 'needs-you before agents')
+  assert.ok(at('Live agents · 3') < at('Bots · 3'), 'agents before bots')
+  assert.ok(at('Bots · 3') < at('Nothing open · 1'), 'bots before the folds')
   // A zero count draws no badge.
   assert.ok(!shows(view, '0 waiting'), 'no zero badges')
   assert.ok(!shows(view, '0 in progress'), 'no zero badges')
@@ -38,6 +39,8 @@ test('lists blocked agents before working ones', async () => {
 test('says plainly when nothing needs the person and no agent is working', async () => {
   const view = await mount(panel, { host: mockHost({ requests: { 'dashboard.get': () => calm } }) })
   assert.ok(shows(view, 'Nothing needs you'))
+  const needsChip = view.findAll({ type: 'Box' }).find((box) => box.props.radius === 'full' && box.text === '0 Need you')
+  assert.equal(needsChip?.props.background, 'card', 'a zero chip is not amber')
   assert.ok(shows(view, 'None working right now.'))
   await view.unmount()
 })
@@ -98,7 +101,7 @@ test('says how to fix it when the orca CLI cannot be run', async () => {
 test('speaks Spanish when Orca is in Spanish, and the language setting overrides it', async () => {
   const requests = { 'dashboard.get': () => populated, 'dashboard.refresh': () => populated }
   const es = await mount(panel, { host: mockHost({ requests }), locale: 'es-AR' })
-  for (const text of ['Te necesitan', '2 te necesitan', '1 en curso', 'Bots · 3', 'Agentes vivos · 3', 'bloqueado', 'Terminados · 1', 'Sin nada abierto · 1', 'En pausa']) {
+  for (const text of ['Te necesitan', '2 te necesitan', '1 en curso', 'Bots · 3', 'Agentes vivos · 3', 'BLOQUEADO', 'Terminados · 1', 'Sin nada abierto · 1', 'En pausa']) {
     assert.ok(shows(es, text), text)
   }
   assert.ok(!shows(es, 'Live agents · 3'))
@@ -116,7 +119,7 @@ test('asks the worker with the panel locale, so the status bar matches', async (
 })
 
 test('shows only five needs-you titles and how many more', async () => {
-  const many = { ...populated, bots: [{ ...populated.bots![0], counts: { needsYou: 8, inProgress: 0, waiting: 0 }, needsYou: Array.from({ length: 8 }, (_, i) => ({ number: i + 1, title: `Item ${i + 1}` })) }] }
+  const many = { ...populated, bots: [{ ...populated.bots![0], counts: { needsYou: 8, inProgress: 0, waiting: 0 }, needsYou: Array.from({ length: 8 }, (_, i) => ({ number: i + 1, title: `Item ${i + 1}`, at: null })) }] }
   const view = await mount(panel, { host: mockHost({ requests: { 'dashboard.get': () => many } }) })
   assert.ok(shows(view, '#5 Item 5'), '#5 Item 5')
   assert.ok(!shows(view, '#6 Item 6'), 'no #6')
@@ -153,5 +156,55 @@ test('shows a bot’s worker that runs without a terminal, named after its works
   assert.ok(shows(view, 'weekly-report · no terminal'), 'weekly-report · no terminal')
   assert.ok(shows(view, 'last active 40 sec. ago'), 'last active 40 sec. ago')
   assert.ok(shows(view, 'Live agents · 3'), 'Live agents · 3')
+  await view.unmount()
+})
+
+test('counts what needs the person, what is in progress, the bots and the finished agents at the top', async () => {
+  const view = await mount(panel, { host: mockHost({ requests: { 'dashboard.get': () => populated } }) })
+  const chips = view.findAll({ type: 'Box' }).filter((box) => box.props.radius === 'full')
+  // 2 items need the person, 1 + 3 are in progress, 3 bots, 1 finished agent.
+  assert.deepEqual(
+    chips.map((chip) => [chip.text, chip.props.background]),
+    [
+      ['2 Need you', 'warning'],
+      ['4 In progress', 'success'],
+      ['3 Bots', 'card'],
+      ['1 Finished', 'card']
+    ]
+  )
+  await view.unmount()
+})
+
+test('shows when each item that needs the person last moved, and no time when the CLI gave none', async () => {
+  const view = await mount(panel, { host: mockHost({ requests: { 'dashboard.get': () => populated } }) })
+  assert.ok(shows(view, 'Docs bot · 2 min. ago'), 'Docs bot · 2 min. ago')
+  assert.ok(shows(view, 'Docs bot · 25 min. ago'), 'Docs bot · 25 min. ago')
+  await view.unmount()
+  const noTime = { ...populated, bots: [{ ...populated.bots![0], needsYou: populated.bots![0].needsYou.map((item) => ({ ...item, at: null })) }] }
+  const bare = await mount(panel, { host: mockHost({ requests: { 'dashboard.get': () => noTime } }) })
+  assert.ok(!JSON.stringify(bare.tree()).includes('Docs bot ·'), 'no time without one')
+  await bare.unmount()
+})
+
+test('the filter only narrows what is listed, and says when nothing matches', async () => {
+  const view = await mount(panel, { host: mockHost({ requests: { 'dashboard.get': () => populated } }) })
+  assert.equal(view.find({ type: 'Input' }), null, 'closed at first')
+  await view.press({ label: 'Filter' })
+  await view.type({ label: 'Filter by name, bot or workspace' }, 'TRIAGE')
+  assert.ok(shows(view, 'Triage bot'), 'Triage bot')
+  assert.ok(!shows(view, 'Docs bot'), 'not Docs bot')
+  assert.ok(!shows(view, '#7 Approve the release notes draft'), 'not its items')
+  assert.ok(!shows(view, 'Fix the login redirect'), 'no agent')
+  const chips = view.findAll({ type: 'Box' }).filter((box) => box.props.radius === 'full').map((chip) => chip.text)
+  assert.deepEqual(chips, ['2 Need you', '4 In progress', '3 Bots', '1 Finished'], 'chips keep the totals')
+  await view.type({ label: 'Filter by name, bot or workspace' }, 'weekly', { replace: true })
+  assert.ok(shows(view, 'Weekly report'), 'matches the workspace')
+  assert.ok(!shows(view, 'Triage bot'))
+  await view.type({ label: 'Filter by name, bot or workspace' }, 'nothing like this', { replace: true })
+  assert.ok(shows(view, 'Nothing matches “nothing like this”.'))
+  // Closing the filter shows everything again.
+  await view.press({ label: 'Filter' })
+  assert.ok(shows(view, 'Docs bot') && shows(view, 'Fix the login redirect'))
+  assert.deepEqual(view.refusals, [])
   await view.unmount()
 })

@@ -9,8 +9,9 @@ export interface BotCard {
   name: string
   paused: boolean
   counts: { needsYou: number; inProgress: number; waiting: number }
-  /** Titles of the items that need the person, newest change first. */
-  needsYou: { number: number | null; title: string }[]
+  /** The items that need the person, newest change first. `at` is the item's last activity
+   * (`lastActivityAt` from `orca bot item list`), null when the CLI gave none. */
+  needsYou: { number: number | null; title: string; at: number | null }[]
   /** Set when this bot's items could not be read; the card still shows. */
   error: string | null
   /** Changes when the bot's uploaded photo does; null for a mascot or no photo. The tab asks

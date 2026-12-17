@@ -11,14 +11,22 @@ export type Tone = 'neutral' | 'accent' | 'success' | 'warning' | 'danger'
 export type BadgeView = { tone: Tone; text: string }
 /** `avatar` is the bot's photo key (see BotCard.avatar); only the tab draws it. */
 export type BotPhoto = { botId: string; avatar: string | null }
-export type NeedsItemView = { key: string; label: string; bot: string; photo: BotPhoto }
+/** `when` is the item's last activity ("2 min ago"), null when the CLI gave no time. */
+export type NeedsItemView = { key: string; label: string; bot: string; photo: BotPhoto; when: string | null }
 export type BotView = { key: string; name: string; description: string | null; badges: BadgeView[]; photo: BotPhoto }
 export type AgentView = { key: string; name: string; where: string; state: BadgeView; since: string }
 export type SectionList<T> = { heading: string; rows: T[] }
+/** One of the counts at the top: what needs the person, what is in progress, bots, finished. */
+export type Chip = { key: 'needs' | 'inProgress' | 'bots' | 'done'; tone: Tone; count: number; label: string }
 
 export type DashboardView = {
   /** When the snapshot was built, as "20 s ago" in the plugin's language. */
   updated: string
+  /** The counts at the top, for everything (the filter does not change them). Empty when there
+   * is nothing to count. */
+  summary: Chip[]
+  /** Set when the filter hides everything. */
+  noMatches: string | null
   /** null when bots could not be read (see `cliError`) or there are none. */
   needs: { heading: string; total: number; items: NeedsItemView[]; more: string[] } | null
   allClear: { title: string; text: string } | null
@@ -36,7 +44,7 @@ export type DashboardView = {
 
 /** Blocked and waiting agents need a look first; working ones are fine. */
 const STATE_ORDER = { blocked: 0, waiting: 1, working: 2, done: 3 } as const
-const STATE_TONE = { blocked: 'danger', waiting: 'warning', working: 'accent', done: 'neutral' } as const
+const STATE_TONE = { blocked: 'danger', waiting: 'warning', working: 'success', done: 'neutral' } as const
 
 const UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
   ['second', 60],
@@ -77,13 +85,22 @@ function botView(bot: BotCard, t: Translate): BotView {
   const { needsYou, inProgress, waiting } = bot.counts
   const badges: BadgeView[] = []
   if (needsYou) badges.push({ tone: 'warning', text: t('bots.needsYou', { count: needsYou }) })
-  if (inProgress) badges.push({ tone: 'accent', text: t('bots.inProgress', { count: inProgress }) })
+  if (inProgress) badges.push({ tone: 'success', text: t('bots.inProgress', { count: inProgress }) })
   if (waiting) badges.push({ tone: 'neutral', text: t('bots.waiting', { count: waiting }) })
   const description = bot.error ? t('bots.itemsError', { detail: bot.error }) : bot.paused ? t('bots.paused') : null
   return { key: bot.id, name: bot.name, description, badges, photo: { botId: bot.id, avatar: bot.avatar ?? null } }
 }
 
-type Clock = { now: number; lang: Lang }
+/** `query` is the filter's text: only what contains it (any case) is listed. */
+type Clock = { now: number; lang: Lang; query?: string }
+
+/** True when the filter is empty or one of `texts` contains it, ignoring case and accents. */
+export function matches(query: string | undefined, ...texts: (string | null | undefined)[]): boolean {
+  const q = fold(query ?? '')
+  return q === '' || texts.some((text) => text != null && fold(text).includes(q))
+}
+
+const fold = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim()
 
 function agentView(agent: AgentRow, t: Translate, clock: Clock): AgentView {
   const place = agent.branch && agent.branch !== agent.workspaceName ? `${agent.workspaceName} · ${agent.branch}` : agent.workspaceName
@@ -105,49 +122,72 @@ export function dashboardView(snap: Snapshot, t: Translate, clock: Clock): Dashb
   const bots = snap.bots ?? []
   const hasBots = !snap.botsError && bots.length > 0
 
+  const query = clock.query?.trim() ?? ''
   const needy = bots
     .filter((b) => b.counts.needsYou > 0)
     .sort((a, b) => b.counts.needsYou - a.counts.needsYou || a.name.localeCompare(b.name))
   const total = needy.reduce((sum, b) => sum + b.counts.needsYou, 0)
+  const needsItems: NeedsItemView[] = needy.flatMap((b) =>
+    b.needsYou
+      .slice(0, MAX_TITLES)
+      .map((item, i) => ({
+        key: `${b.id}:${item.number ?? i}`,
+        label: itemLabel(item),
+        bot: b.name,
+        photo: { botId: b.id, avatar: b.avatar ?? null },
+        when: item.at === null || item.at === undefined ? null : relativeTime(item.at, clock.now, clock.lang)
+      }))
+      .filter((item) => matches(query, item.label, item.bot))
+  )
+  const needsMore = needy
+    .filter((b) => matches(query, b.name))
+    .map((b) => ({ bot: b.name, count: b.counts.needsYou - Math.min(b.needsYou.length, MAX_TITLES) }))
+    .filter((m) => m.count > 0)
+    .map((m) => t('needs.more', m))
   const needs =
-    hasBots && total > 0
-      ? {
-          heading: t('needs.heading'),
-          total,
-          items: needy.flatMap((b) =>
-            b.needsYou.slice(0, MAX_TITLES).map((item, i) => ({
-              key: `${b.id}:${item.number ?? i}`,
-              label: itemLabel(item),
-              bot: b.name,
-              photo: { botId: b.id, avatar: b.avatar ?? null }
-            }))
-          ),
-          more: needy
-            .map((b) => ({ bot: b.name, count: b.counts.needsYou - Math.min(b.needsYou.length, MAX_TITLES) }))
-            .filter((m) => m.count > 0)
-            .map((m) => t('needs.more', m))
-        }
+    hasBots && total > 0 && (needsItems.length > 0 || needsMore.length > 0)
+      ? { heading: t('needs.heading'), total: query ? needsItems.length : total, items: needsItems, more: needsMore }
       : null
 
   // The busiest first; bots with nothing open fold away.
-  const active = bots
+  const shownBots = bots.filter((b) => matches(query, b.name))
+  const active = shownBots
     .filter((b) => openCount(b) > 0 || b.error)
     .sort((a, b) => b.counts.needsYou - a.counts.needsYou || openCount(b) - openCount(a) || a.name.localeCompare(b.name))
-  const idle = bots.filter((b) => openCount(b) === 0 && !b.error)
+  const idle = shownBots.filter((b) => openCount(b) === 0 && !b.error)
 
   const byState = (a: AgentRow, b: AgentRow) => STATE_ORDER[a.state] - STATE_ORDER[b.state] || b.stateStartedAt - a.stateStartedAt
-  const live = snap.agents.filter((a) => a.state !== 'done').sort(byState)
-  const done = snap.agents.filter((a) => a.state === 'done').sort(byState)
+  const allDone = snap.agents.filter((a) => a.state === 'done')
+  const views = snap.agents.map((a) => ({ row: a, view: agentView(a, t, clock) })).filter(({ view }) => matches(query, view.name, view.where))
+  const live = views.filter(({ row }) => row.state !== 'done').sort((a, b) => byState(a.row, b.row)).map(({ view }) => view)
+  const done = views.filter(({ row }) => row.state === 'done').sort((a, b) => byState(a.row, b.row)).map(({ view }) => view)
+
+  const summary: Chip[] = []
+  if (hasBots) {
+    summary.push(
+      { key: 'needs', tone: 'warning', count: total, label: t('summary.needsYou') },
+      { key: 'inProgress', tone: 'success', count: bots.reduce((sum, b) => sum + b.counts.inProgress, 0), label: t('summary.inProgress') },
+      { key: 'bots', tone: 'neutral', count: bots.length, label: t('summary.bots') }
+    )
+  }
+  if (hasBots || snap.agents.length > 0) summary.push({ key: 'done', tone: 'neutral', count: allDone.length, label: t('summary.done') })
+  // A colour means there is something there: a zero stays neutral.
+  for (const chip of summary) if (chip.count === 0) chip.tone = 'neutral'
+
+  const nothingShown = !needs && active.length === 0 && idle.length === 0 && live.length === 0 && done.length === 0
+  const filtered = query !== '' && (bots.length > 0 || snap.agents.length > 0) && nothingShown
 
   return {
     updated: relativeTime(snap.generatedAt, clock.now, clock.lang),
+    summary,
+    noMatches: filtered ? t('filter.none', { query }) : null,
     needs,
     allClear: hasBots && total === 0 ? { title: t('needs.noneTitle'), text: t('needs.none') } : null,
     cliError: snap.botsError ? cliErrorView(snap.botsError, t) : null,
     bots: snap.botsError
       ? null
       : {
-          heading: t('bots.heading', { count: bots.length }),
+          heading: t('bots.heading', { count: shownBots.length }),
           active: active.map((b) => botView(b, t)),
           idle: idle.length ? { heading: t('bots.idle', { count: idle.length }), rows: idle.map((b) => botView(b, t)) } : null,
           empty: bots.length === 0 ? { title: t('bots.none'), text: t('bots.noneHint') } : null
@@ -155,9 +195,9 @@ export function dashboardView(snap: Snapshot, t: Translate, clock: Clock): Dashb
     agents: {
       heading: t('agents.heading', { count: live.length }),
       partial: snap.agentsFailed ? t('agents.partial', { count: snap.agentsFailed.count }) : null,
-      live: live.map((a) => agentView(a, t, clock)),
-      noneLive: snap.agents.length > 0 && live.length === 0 ? t('agents.noneLive') : null,
-      done: done.length ? { heading: t('agents.done', { count: done.length }), rows: done.map((a) => agentView(a, t, clock)) } : null,
+      live,
+      noneLive: !query && snap.agents.length > 0 && live.length === 0 ? t('agents.noneLive') : null,
+      done: done.length ? { heading: t('agents.done', { count: done.length }), rows: done } : null,
       empty: snap.agents.length === 0 ? { title: t('agents.none'), text: t('agents.noneHint') } : null
     }
   }
