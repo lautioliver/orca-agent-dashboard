@@ -28,25 +28,30 @@ export interface AgentRow {
   task: string | null
 }
 
+/** Why bots could not be read; the panel words it in the person's language. */
+export type CliError = { kind: 'not_found'; path: string } | { kind: 'failed'; detail: string }
+
 export interface Snapshot {
   generatedAt: number
   /** null when the orca CLI could not be run: `botsError` says why. */
   bots: BotCard[] | null
-  botsError: string | null
+  botsError: CliError | null
   /** Which orca CLI the worker ran, and how it found it. */
   cli: { path: string; source: 'setting' | 'app-bundle' | 'path' } | null
   agents: AgentRow[]
-  agentsError: string | null
+  /** Workspaces whose agents could not be read, with the first errors. */
+  agentsFailed: { count: number; detail: string } | null
   /** Workspaces with open terminals that were asked for agents (capped). */
   workspacesScanned: number
 }
 
 declare module 'orca' {
   interface PluginRequests {
-    /** The last snapshot, or a fresh one when there is none yet. */
-    'dashboard.get': { output: Snapshot }
+    /** The last snapshot, or a fresh one when there is none yet. `locale` is the panel's
+     * language, which the worker then uses for the status bar. */
+    'dashboard.get': { input: { locale?: string }; output: Snapshot }
     /** Rebuilds the snapshot now and posts it to every open panel. */
-    'dashboard.refresh': { output: Snapshot }
+    'dashboard.refresh': { input: { locale?: string }; output: Snapshot }
   }
   interface PluginPanelEvents {
     /** Posted to every open panel after each rebuild. */

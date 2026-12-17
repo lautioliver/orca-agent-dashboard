@@ -8,7 +8,8 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import type { AgentRow, BotCard, Snapshot } from './protocol'
+import type { AgentRow, BotCard, CliError, Snapshot } from './protocol'
+import { pickLang, translator, type Lang } from './i18n'
 
 const STATUS_ITEM = 'needs-you'
 const MAX_WORKSPACES = 25
@@ -32,6 +33,18 @@ export function resolveCli(setting: unknown, resourcesPath: string | undefined, 
 
 type CliRunner = (cli: string, args: string[]) => Promise<unknown>
 
+/** The CLI could not be started at all: nothing at that path (or not on PATH). */
+export class CliNotFound extends Error {
+  constructor(readonly path: string) {
+    super(`orca CLI not found (${path})`)
+  }
+}
+
+export function cliError(error: unknown): CliError {
+  if (error instanceof CliNotFound) return { kind: 'not_found', path: error.path }
+  return { kind: 'failed', detail: error instanceof Error ? error.message : String(error) }
+}
+
 /** Runs `orca <args> --json` and returns `result`, or throws with the CLI's own error. */
 export const runCli: CliRunner = (cli, args) =>
   new Promise((resolve, reject) => {
@@ -49,7 +62,7 @@ export const runCli: CliRunner = (cli, args) =>
         if (parsed?.ok) return resolve(parsed.result)
         if (parsed?.error) return reject(new Error(`${parsed.error.code ?? 'error'}: ${parsed.error.message ?? ''}`.trim()))
         const code = (error as NodeJS.ErrnoException | null)?.code
-        if (code === 'ENOENT') return reject(new Error(`orca CLI not found (${cli})`))
+        if (code === 'ENOENT') return reject(new CliNotFound(cli))
         reject(new Error(error?.message ?? (String(stderr).trim() || 'orca CLI returned no JSON')))
       }
     )
@@ -98,7 +111,7 @@ export async function readBots(cli: string, run: CliRunner = runCli): Promise<Bo
       }
       card.needsYou = (res.items ?? [])
         .filter((item) => item.status === 'needs_you')
-        .map((item) => ({ number: item.number ?? null, title: item.title ?? '(untitled)' }))
+        .map((item) => ({ number: item.number ?? null, title: item.title?.trim() ?? '' }))
     } catch (error) {
       card.error = (error as Error).message
     }
@@ -106,7 +119,7 @@ export async function readBots(cli: string, run: CliRunner = runCli): Promise<Bo
   })
 }
 
-export async function readAgents(orca: OrcaWorkerApi): Promise<{ agents: AgentRow[]; scanned: number; error: string | null }> {
+export async function readAgents(orca: OrcaWorkerApi): Promise<{ agents: AgentRow[]; scanned: number; failed: Snapshot['agentsFailed'] }> {
   const { workspaces } = await orca.host.call('workspace.list', { includeStatus: true })
   const live = workspaces
     .filter((w) => (w.status?.terminalCount ?? 0) > 0)
@@ -140,7 +153,7 @@ export async function readAgents(orca: OrcaWorkerApi): Promise<{ agents: AgentRo
   return {
     agents: rows,
     scanned: live.length,
-    error: failures.length ? `${failures.length} workspace(s) could not be read: ${failures.slice(0, 3).join('; ')}` : null
+    failed: failures.length ? { count: failures.length, detail: failures.slice(0, 3).join('; ') } : null
   }
 }
 
@@ -152,7 +165,7 @@ export default function activate(orca: OrcaWorkerApi): void {
 }
 
 /** `activate` with the CLI runner and app path injectable, for tests. */
-export function start(orca: OrcaWorkerApi, deps: { run?: CliRunner; resourcesPath?: string } = {}): void {
+export function start(orca: OrcaWorkerApi, deps: { run?: CliRunner; resourcesPath?: string; systemLocale?: string } = {}): void {
   const run = deps.run ?? runCli
   const resourcesPath = deps.resourcesPath ?? (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath
   let last: Snapshot | null = null
@@ -166,10 +179,10 @@ export function start(orca: OrcaWorkerApi, deps: { run?: CliRunner; resourcesPat
     const cli = resolveCli(settingPath, resourcesPath)
     const [bots, agents] = await Promise.all([
       readBots(cli.path, run).then(
-        (value) => ({ value, error: null as string | null }),
-        (error: Error) => ({ value: null, error: error.message })
+        (value) => ({ value, error: null as CliError | null }),
+        (error: unknown) => ({ value: null, error: cliError(error) })
       ),
-      readAgents(orca).catch((error: Error) => ({ agents: [], scanned: 0, error: error.message }))
+      readAgents(orca).catch((error: Error) => ({ agents: [], scanned: 0, failed: { count: 0, detail: error.message } }))
     ])
     return {
       generatedAt: Date.now(),
@@ -177,26 +190,33 @@ export function start(orca: OrcaWorkerApi, deps: { run?: CliRunner; resourcesPat
       botsError: bots.error,
       cli,
       agents: agents.agents,
-      agentsError: agents.error,
+      agentsFailed: agents.failed,
       workspacesScanned: agents.scanned
     }
   }
 
+  /** The language for the status bar and command: the setting, else the last panel's, else the system's. */
+  let panelLocale: string | null = null
+  async function lang(): Promise<Lang> {
+    const setting = await orca.settings.get('language').catch(() => undefined)
+    return pickLang(setting, panelLocale, deps.systemLocale ?? Intl.DateTimeFormat().resolvedOptions().locale, process.env.LANG)
+  }
+
   async function updateStatusBar(snapshot: Snapshot): Promise<void> {
+    const t = translator(await lang())
     const waiting = (snapshot.bots ?? []).filter((b) => b.counts.needsYou > 0)
-    const items = waiting.reduce((n, b) => n + b.counts.needsYou, 0)
-    const text = waiting.length === 0 ? 'Bots: all clear' : `${waiting.length} bot${waiting.length === 1 ? '' : 's'} need${waiting.length === 1 ? 's' : ''} you`
-    const tooltip = snapshot.botsError
-      ? `Agent Dashboard: ${snapshot.botsError}`
-      : waiting.length === 0
-        ? 'No bot is waiting on you'
-        : waiting.map((b) => `${b.name}: ${b.counts.needsYou}`).join('\n') + `\n(${items} item${items === 1 ? '' : 's'})`
+    const error = snapshot.botsError
+    const detail = error ? (error.kind === 'not_found' ? `orca CLI not found (${error.path})` : error.detail) : ''
     await orca.host
       .call('statusBar.update', {
         id: STATUS_ITEM,
-        text: snapshot.botsError ? 'Bots: ?' : text,
-        tone: snapshot.botsError ? 'neutral' : waiting.length ? 'warning' : 'neutral',
-        tooltip
+        text: error ? t('status.unknown') : waiting.length ? t('status.needs', { count: waiting.length }) : t('status.allClear'),
+        tone: !error && waiting.length ? 'warning' : 'neutral',
+        tooltip: error
+          ? t('status.tooltipError', { detail })
+          : waiting.length
+            ? waiting.map((b) => t('status.tooltipLine', { bot: b.name, count: b.counts.needsYou })).join('\n')
+            : t('status.tooltipClear')
       })
       .catch((error: Error) => orca.log(`statusBar.update failed: ${error.message}`))
   }
@@ -248,12 +268,25 @@ export function start(orca: OrcaWorkerApi, deps: { run?: CliRunner; resourcesPat
     }
   }
 
-  orca.panels.handle('dashboard.get', async () => last ?? refresh())
-  orca.panels.handle('dashboard.refresh', async () => refresh())
+  const notePanel = (input: { locale?: string } | undefined) => {
+    if (input?.locale && input.locale !== panelLocale) {
+      panelLocale = input.locale
+      if (last) void updateStatusBar(last)
+    }
+  }
+  orca.panels.handle('dashboard.get', async (input) => {
+    notePanel(input)
+    return last ?? refresh()
+  })
+  orca.panels.handle('dashboard.refresh', async (input) => {
+    notePanel(input)
+    return refresh()
+  })
   orca.commands.register('refresh', async () => {
     const s = await refresh()
-    const n = (s.bots ?? []).filter((b) => b.counts.needsYou > 0).length
-    return s.botsError ? `Agent Dashboard: ${s.botsError}` : `Agent Dashboard refreshed: ${n} bot(s) need you`
+    const t = translator(await lang())
+    if (s.botsError) return t('command.failed', { detail: s.botsError.kind === 'not_found' ? `orca CLI not found (${s.botsError.path})` : s.botsError.detail })
+    return t('command.refreshed', { count: (s.bots ?? []).filter((b) => b.counts.needsYou > 0).length })
   })
   orca.events.on('agent.status.changed', () => refreshSoon())
   orca.settings.onDidChange(({ key }) => {

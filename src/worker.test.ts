@@ -1,6 +1,6 @@
 // Runs the worker over a mock host with a fake orca CLI: no real CLI or bot is touched.
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
-import { deactivate, resolveCli, start } from './worker'
+import { CliNotFound, deactivate, resolveCli, start } from './worker'
 import type { Snapshot } from './protocol'
 
 const items: Record<string, unknown> = {
@@ -42,7 +42,7 @@ const host = () =>
 test('builds bot cards from the CLI and agents from the host, and updates the status bar', async () => {
   const calls: string[][] = []
   const h = host()
-  const worker = await mountWorker({ default: (orca) => start(orca, { run: fakeCli(calls) }), deactivate }, { host: h, events: ['agent.status.changed'], commands: ['refresh'] })
+  const worker = await mountWorker({ default: (orca) => start(orca, { run: fakeCli(calls), systemLocale: 'en-US' }), deactivate }, { host: h, events: ['agent.status.changed'], commands: ['refresh'] })
   const snap = (await worker.request('dashboard.refresh')) as Snapshot
   assert.equal(snap.botsError, null)
   const [docs, triage, broken] = snap.bots ?? []
@@ -59,18 +59,23 @@ test('builds bot cards from the CLI and agents from the host, and updates the st
   const bar = h.callsOf('statusBar.update').at(-1) as { text: string; tone: string }
   assert.equal(bar.text, '1 bot needs you')
   assert.equal(bar.tone, 'warning')
+  // A panel in Spanish switches the status bar to Spanish.
+  await worker.request('dashboard.get', { locale: 'es-AR' })
+  const barEs = h.callsOf('statusBar.update').at(-1) as { text: string }
+  assert.equal(barEs.text, '1 bot te necesita')
+  assert.equal(await worker.command('refresh'), 'Agent Dashboard actualizado: 1 bot te necesita')
   assert.deepEqual(worker.refusals, [])
   await worker.deactivate()
 })
 
 test('reports a missing CLI instead of failing the whole snapshot', async () => {
   const worker = await mountWorker(
-    { default: (orca) => start(orca, { run: async () => { throw new Error('orca CLI not found (orca)') } }), deactivate },
+    { default: (orca) => start(orca, { run: async () => { throw new CliNotFound('orca') } }), deactivate },
     { host: host(), events: ['agent.status.changed'], commands: ['refresh'] }
   )
   const snap = (await worker.request('dashboard.refresh')) as Snapshot
   assert.equal(snap.bots, null)
-  assert.equal(snap.botsError, 'orca CLI not found (orca)')
+  assert.deepEqual(snap.botsError, { kind: 'not_found', path: 'orca' })
   assert.equal(snap.agents.length, 1)
   await worker.deactivate()
 })

@@ -67,3 +67,18 @@ el `generatedAt` del snapshot avanzó ~3,5 s (1,5 s de debounce + la corrida).
 - `agents.list` se pide por workspace (hasta 25): con muchos workspaces son muchas llamadas por
   refresco.
 - No probé `orca plugin shot --scenario` (necesita la ventana de Orca oculta).
+
+## Segunda vuelta: i18n y pulido
+
+- Textos en inglés y español desde `src/i18n.ts` (tabla propia: la API de plugins no traduce
+  textos de plugins; los language packs traducen Orca). Panel: `env.locale`; worker: el idioma
+  del último panel abierto o el del sistema; el setting `language` (auto/en/es) manda.
+  `src/i18n.test.ts` falla si falta una clave o un placeholder en un idioma (probado borrando
+  una clave y cambiando un placeholder).
+- Quedan en inglés, porque el manifest no se traduce: título del panel, título del comando,
+  texto inicial del ítem de la barra (hasta que el worker lo actualiza) y nombres de settings.
+  Las fechas relativas las dibuja Orca en su propio idioma.
+- Pulido: títulos de Needs you completos (antes se cortaban), máximo 5 por bot con "y N más";
+  error de CLI no encontrado con la ruta probada y cómo arreglarlo; agentes terminados en un
+  plegable "Terminados · N"; fecha relativa en una sola línea; estados vacíos con texto.
+- Borrador del pedido de API nativa: `docs/orca-api-request.md`.

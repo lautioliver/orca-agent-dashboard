@@ -15,7 +15,7 @@ export const populated: Snapshot = {
       counts: { needsYou: 2, inProgress: 1, waiting: 0 },
       needsYou: [
         { number: 7, title: 'Approve the release notes draft' },
-        { number: 5, title: 'Pick a name for the new guide' }
+        { number: 5, title: 'Pick a name for the new guide, the one that explains how to set up a bot from scratch' }
       ],
       error: null
     },
@@ -60,16 +60,28 @@ export const populated: Snapshot = {
       state: 'working',
       stateStartedAt: now - 30_000,
       task: null
+    },
+    {
+      key: 'ws-3:t3',
+      workspaceId: 'ws-3',
+      workspaceName: 'release-notes',
+      branch: 'release-notes',
+      terminalId: 't3',
+      title: 'claude',
+      agent: 'claude',
+      state: 'done',
+      stateStartedAt: now - 3 * 3600_000,
+      task: 'Draft the release notes'
     }
   ],
-  agentsError: null,
+  agentsFailed: null,
   workspacesScanned: 2
 }
 
 export const cliMissing: Snapshot = {
   ...populated,
   bots: null,
-  botsError: 'orca CLI not found (orca)',
+  botsError: { kind: 'not_found', path: 'orca' },
   cli: { path: 'orca', source: 'path' }
 }
 

@@ -14,6 +14,18 @@ what each one is doing, plus the agents running in your workspaces.
 
 Nothing about you is in the code: bot names, workspaces and the CLI path are read at run time.
 
+## Languages
+
+English and Spanish. The panel follows Orca's UI language (`env.locale`); the worker, for the
+status bar and the command, uses the language of the last open panel, else the system's. The
+`language` setting (`auto`, `en`, `es`) overrides both. Strings live in `src/i18n.ts`, and
+`src/i18n.test.ts` fails when a key or placeholder is missing in one language.
+
+Orca's plugin API has no way to translate a plugin's own strings (language packs translate Orca
+itself), and manifest fields are not translated, so the panel title, the command title, the
+status bar item's initial text and the setting names stay in English. Relative times are drawn
+by Orca in Orca's own language.
+
 ## How it gets the data
 
 The plugin host API has no bots, items or bot chats, so the worker runs the `orca` CLI with
@@ -39,7 +51,7 @@ first).
 | `trusted-worker` (Node worker) | to run the `orca` CLI and poll |
 | `workspace:read` | `workspace.list`, `agents.list` per workspace |
 | `agent:read` | `agent.status.changed` events |
-| `settings:own` | `orcaCliPath`, `refreshSeconds` |
+| `settings:own` | `language`, `orcaCliPath`, `refreshSeconds` |
 
 ## Develop
 
@@ -56,4 +68,5 @@ orca plugin dev request . dashboard.refresh --timeout-ms 90000 --json
 
 Tests and checks use made-up data (`src/fixtures/snapshot.ts`) and never run the real CLI.
 
-See `SPIKE.md` (Spanish) for what this spike proved and what is still open.
+See `SPIKE.md` (Spanish) for what this spike proved and what is still open, and
+`docs/orca-api-request.md` for the native bots API this plugin would rather use.

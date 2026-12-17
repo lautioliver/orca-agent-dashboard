@@ -34,13 +34,30 @@
     "statusBarItems": [
       {
         "id": "needs-you",
-        "text": "Bots: …",
+        "text": "Bots",
         "icon": "bot",
         "tooltip": "Agent Dashboard: bots that need you",
         "command": "refresh"
       }
     ],
     "settings": [
+      {
+        "key": "language",
+        "title": "Language / Idioma",
+        "description": "auto follows Orca's language (English unless Orca or the system is in Spanish). / auto sigue el idioma de Orca.",
+        "type": "string",
+        "default": "auto",
+        "enum": [
+          "auto",
+          "en",
+          "es"
+        ],
+        "enumLabels": [
+          "Auto",
+          "English",
+          "Español"
+        ]
+      },
       {
         "key": "orcaCliPath",
         "title": "orca CLI path",
@@ -60,8 +77,14 @@
     ]
   },
   "capabilities": [
-    { "kind": "workspace:read" },
-    { "kind": "agent:read" },
-    { "kind": "settings:own" }
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "agent:read"
+    },
+    {
+      "kind": "settings:own"
+    }
   ]
 }
