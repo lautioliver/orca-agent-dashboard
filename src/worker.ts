@@ -46,13 +46,19 @@ export function cliError(error: unknown): CliError {
   return { kind: 'failed', detail: error instanceof Error ? error.message : String(error) }
 }
 
+/** A `.cmd` script on Windows only runs through a shell. Windows paths ignore case, so `ORCA.CMD`
+ * counts too. */
+export function needsShell(cli: string, platform: NodeJS.Platform = process.platform): boolean {
+  return platform === 'win32' && cli.toLowerCase().endsWith('.cmd')
+}
+
 /** Runs `orca <args> --json` and returns `result`, or throws with the CLI's own error. */
 export const runCli: CliRunner = (cli, args) =>
   new Promise((resolve, reject) => {
     execFile(
       cli,
       [...args, '--json'],
-      { timeout: CLI_TIMEOUT_MS, maxBuffer: 8 << 20, shell: process.platform === 'win32' && cli.endsWith('.cmd') },
+      { timeout: CLI_TIMEOUT_MS, maxBuffer: 8 << 20, shell: needsShell(cli) },
       (error, stdout, stderr) => {
         let parsed: { ok?: boolean; result?: unknown; error?: { code?: string; message?: string } } | null = null
         try {

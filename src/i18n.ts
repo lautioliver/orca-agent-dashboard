@@ -147,7 +147,10 @@ const es: Record<MessageKey, string> = {
 
 export const MESSAGES: Record<Lang, Record<string, string>> = { en, es }
 
-/** Picks the language: an explicit setting wins, then the first locale tag that is Spanish. */
+/** Picks the language: an explicit setting wins; otherwise the first locale given decides, Spanish
+ * if it is Spanish and English if not. Callers pass locales in priority order (the worker: the
+ * panel's, then the system's, then LANG), so an empty one falls through to the next, but a
+ * non-Spanish one is not overridden by a later Spanish one. */
 export function pickLang(setting: unknown, ...locales: (string | null | undefined)[]): Lang {
   if (setting === 'en' || setting === 'es') return setting
   for (const tag of locales) {

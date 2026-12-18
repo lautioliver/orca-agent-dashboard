@@ -316,3 +316,28 @@ test('each needs-you card leads with its project, or the bot when no link names 
     await filtered.unmount()
   }
 })
+
+test('gives every drawn list entry a key', async () => {
+  const tree = populated
+  const many = {
+    ...tree,
+    bots: [{ ...tree.bots![0], counts: { needsYou: 8, inProgress: 3, waiting: 1 }, needsYou: Array.from({ length: 8 }, (_, i) => ({ number: i + 1, title: `Item ${i + 1}`, at: null, question: i === 0 ? tree.bots![0].needsYou[0].question : null })) }]
+  }
+  // A keyed element shows its key in `path`; each of these keys ends in the entry's text.
+  const check = async (snapshot: typeof tree, texts: string[]) => {
+    const view = await mount(panel, { host: mockHost({ requests: { 'dashboard.get': () => snapshot } }) })
+    try {
+      for (const text of texts) {
+        const found = view.findAll({ text })
+        assert.ok(found.length > 0, `draws ${text}`)
+        for (const el of found) assert.ok(el.path.includes(`:${text}`), `${text} is keyed: ${el.path}`)
+      }
+    } finally {
+      await view.unmount()
+    }
+  }
+  // A decision and its options, a "N more" line, and a bot's count badges.
+  await check(many, ['Publish it with the known issues section, or wait for QA?', 'Publish now', 'Wait for QA', 'Docs bot: 3 more', '8 need you', '3 in progress'])
+  // The lines that say how to fix a missing CLI.
+  await check(cliMissing, ['Set its full path in Settings → Plugins → Agent Dashboard → orca CLI path.'])
+})

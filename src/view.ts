@@ -171,7 +171,6 @@ export function dashboardView(snap: Snapshot, t: Translate, clock: Clock): Dashb
   const total = needy.reduce((sum, b) => sum + b.counts.needsYou, 0)
   const needsItems: NeedsItemView[] = needy.flatMap((b) =>
     b.needsYou
-      .slice(0, MAX_TITLES)
       .map((item, i) => {
         const when = item.at === null || item.at === undefined ? null : relativeTime(item.at, clock.now, clock.lang)
         const project = item.project ?? null
@@ -188,7 +187,9 @@ export function dashboardView(snap: Snapshot, t: Translate, clock: Clock): Dashb
           open: item.chatId ? { target: { kind: 'item' as const, botId: b.id, chatId: item.chatId }, hint: t('open.item', { bot: b.name }) } : null
         }
       })
+      // Filter before the cap, so a search finds an item past the first MAX_TITLES.
       .filter((item) => matches(query, item.label, item.bot, item.project))
+      .slice(0, MAX_TITLES)
   )
   const needsMore = needy
     .filter((b) => matches(query, b.name))
