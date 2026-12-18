@@ -17,8 +17,14 @@ export type AskView = { prompt: string; options: string[] }
  * tooltip and the accessible description. A card without one is not clickable. */
 export type OpenAction = { target: OpenTarget; hint: string }
 /** `when` is the item's last activity ("2 min ago"), null when the CLI gave no time. `ask` is what
- * the bot asks, null when the item asks nothing. */
-export type NeedsItemView = { key: string; label: string; bot: string; photo: BotPhoto; when: string | null; ask: AskView[] | null; open: OpenAction | null }
+ * the bot asks, null when the item asks nothing. `project` is the item's `owner/repo`, or null. */
+export type NeedsItemView = { key: string; label: string; bot: string; project: string | null; photo: BotPhoto; when: string | null; ask: AskView[] | null; open: OpenAction | null
+  /** The card's header: the item's project (the repository's name), else the bot's name.
+   * `full` is `owner/repo` for a tooltip, null for a bot name. `byline` is what goes under the
+   * card: the bot when the header is a project, and the time. */
+  header: { text: string; full: string | null; isProject: boolean }
+  byline: string | null
+}
 
 /** How much of a question a card shows. */
 export const ASK_LIMITS = { decisions: 2, prompt: 140, options: 4 }
@@ -166,16 +172,23 @@ export function dashboardView(snap: Snapshot, t: Translate, clock: Clock): Dashb
   const needsItems: NeedsItemView[] = needy.flatMap((b) =>
     b.needsYou
       .slice(0, MAX_TITLES)
-      .map((item, i) => ({
-        key: `${b.id}:${item.number ?? i}`,
-        label: itemLabel(item),
-        bot: b.name,
-        photo: { botId: b.id, avatar: b.avatar ?? null },
-        when: item.at === null || item.at === undefined ? null : relativeTime(item.at, clock.now, clock.lang),
-        ask: askView(item.question),
-        open: item.chatId ? { target: { kind: 'item' as const, botId: b.id, chatId: item.chatId }, hint: t('open.item', { bot: b.name }) } : null
-      }))
-      .filter((item) => matches(query, item.label, item.bot))
+      .map((item, i) => {
+        const when = item.at === null || item.at === undefined ? null : relativeTime(item.at, clock.now, clock.lang)
+        const project = item.project ?? null
+        return {
+          key: `${b.id}:${item.number ?? i}`,
+          label: itemLabel(item),
+          bot: b.name,
+          project,
+          header: project ? { text: project.split('/').pop() || project, full: project, isProject: true } : { text: b.name, full: null, isProject: false },
+          byline: [project ? b.name : null, when].filter(Boolean).join(' · ') || null,
+          photo: { botId: b.id, avatar: b.avatar ?? null },
+          when,
+          ask: askView(item.question),
+          open: item.chatId ? { target: { kind: 'item' as const, botId: b.id, chatId: item.chatId }, hint: t('open.item', { bot: b.name }) } : null
+        }
+      })
+      .filter((item) => matches(query, item.label, item.bot, item.project))
   )
   const needsMore = needy
     .filter((b) => matches(query, b.name))

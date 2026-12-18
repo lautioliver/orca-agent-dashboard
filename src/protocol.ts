@@ -17,8 +17,9 @@ export interface BotCard {
   /** The items that need the person, newest change first. `at` is the item's last activity
    * (`lastActivityAt` from `orca bot item list`), null when the CLI gave none. `chatId` is the
    * bot chat the item belongs to (`chat.id`), which is what clicking the item opens; null when
-   * the CLI gave none. */
-  needsYou: { number: number | null; title: string; at: number | null; question: ItemQuestion | null; chatId?: string | null }[]
+   * the CLI gave none. `project` is the repository the item is about (`owner/repo`), read from
+   * its linked PRs, workers' PRs and GitHub URLs; null when none names one. */
+  needsYou: { number: number | null; title: string; at: number | null; question: ItemQuestion | null; chatId?: string | null; project?: string | null }[]
   /** Set when this bot's items could not be read; the card still shows. */
   error: string | null
   /** Changes when the bot's uploaded photo does; null for a mascot or no photo. The tab asks

@@ -149,6 +149,10 @@ function CardBox({ tone, children }: { tone?: 'warning'; children: OrcaNode }) {
 function NeedsCard({ item }: { item: NeedsItemView }) {
   return (
     <CardBox tone="warning">
+      {/* Which project this is about comes first; a bot name when no link names one. */}
+      <Row gap="xs" align="center" wrap>
+        <Badge tone={item.header.isProject ? 'accent' : 'neutral'}>{item.header.text}</Badge>
+      </Row>
       <CardTitle action={item.open} weight="medium">
         {item.label}
       </CardTitle>
@@ -164,9 +168,11 @@ function NeedsCard({ item }: { item: NeedsItemView }) {
           ) : null}
         </Stack>
       ))}
-      <Text size="xs" muted>
-        {item.when ? `${item.bot} · ${item.when}` : item.bot}
-      </Text>
+      {item.byline ? (
+        <Text size="xs" muted>
+          {item.byline}
+        </Text>
+      ) : null}
     </CardBox>
   )
 }

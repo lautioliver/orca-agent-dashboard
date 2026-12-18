@@ -20,7 +20,8 @@ export const populated: Snapshot = {
           title: 'Approve the release notes draft',
           at: now - 2 * 60_000,
           question: [{ prompt: 'Publish it with the known issues section, or wait for QA?', options: ['Publish now', 'Wait for QA'] }],
-          chatId: 'chat-docs-home'
+          chatId: 'chat-docs-home',
+          project: 'example-org/handbook'
         },
         { number: 5, title: 'Pick a name for the new guide, the one that explains how to set up a bot from scratch', at: now - 25 * 60_000, question: null }
       ],

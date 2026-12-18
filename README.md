@@ -16,8 +16,9 @@ Status: early (`0.1.0`), tested on macOS only. English and Spanish.
 
 - **Counts at the top**: items that need you (amber), items in progress (green), bots and
   finished agents.
-- **Needs you first**: every item any bot is waiting on you for, across all bots, with the bot
-  and when the item last moved (at most 5 per bot, then "N more"). When the bot asked a question
+- **Needs you first**: every item any bot is waiting on you for, across all bots. Each card leads
+  with the project it is about (the repository of its linked PR or GitHub URL; the bot's name
+  when no link names one), then shows the bot and when the item last moved (at most 5 per bot, then "N more"). When the bot asked a question
   (`--ask` with `--option`s), the card shows it and its options. When nothing is waiting, one
   green line says so.
 - **Live agents** in every workspace with open terminals, blocked and waiting ones first: state,

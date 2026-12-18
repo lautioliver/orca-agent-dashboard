@@ -1,11 +1,11 @@
 // Runs the worker over a mock host with a fake orca CLI: no real CLI or bot is touched.
 import { assert, hostError, mockHost, mountWorker, test } from 'orca/testing'
-import { CliNotFound, deactivate, pickBotChat, readQuestion, resolveCli, start } from './worker'
+import { CliNotFound, deactivate, pickBotChat, readProject, readQuestion, resolveCli, start } from './worker'
 import type { Snapshot } from './protocol'
 
 const items: Record<string, unknown> = {
   'Docs bot': {
-    items: [{ number: 7, title: 'Approve the release notes draft', status: 'needs_you', lastActivityAt: 1_700_000_000_000, question: { eventId: 'e1', text: 'Ship it?\n   - Yes\n   - No' }, chat: { id: 'chat-task', kind: 'chat', title: 'Release notes' } }],
+    items: [{ number: 7, title: 'Approve the release notes draft', status: 'needs_you', lastActivityAt: 1_700_000_000_000, question: { eventId: 'e1', text: 'Ship it?\n   - Yes\n   - No' }, chat: { id: 'chat-task', kind: 'chat', title: 'Release notes' }, links: [{ kind: 'dispatch', ref: 'ctx_1' }, { kind: 'pr', ref: 'example-org/handbook#12' }] }],
     counts: { needs_you: 1, in_progress: 2, waiting: 1, done: 9 }
   },
   'Triage bot': { items: [], counts: { in_progress: 1 } }
@@ -55,7 +55,7 @@ test('builds bot cards from the CLI and agents from the host, and updates the st
   const [docs, triage, broken] = snap.bots ?? []
   assert.deepEqual(docs.counts, { needsYou: 1, inProgress: 2, waiting: 1 })
   assert.deepEqual(docs.needsYou, [
-    { number: 7, title: 'Approve the release notes draft', at: 1_700_000_000_000, question: [{ prompt: 'Ship it?', options: ['Yes', 'No'] }], chatId: 'chat-task' }
+    { number: 7, title: 'Approve the release notes draft', at: 1_700_000_000_000, question: [{ prompt: 'Ship it?', options: ['Yes', 'No'] }], chatId: 'chat-task', project: 'example-org/handbook' }
   ])
   assert.deepEqual(triage.counts, { needsYou: 0, inProgress: 1, waiting: 0 })
   assert.match(broken.error ?? '', /No bot named Broken bot/)
@@ -233,4 +233,15 @@ test('pickBotChat prefers the person’s open Home chat, then the newest open ch
   assert.equal(pickBotChat([{ id: 'h', home: true, closed: true }, { id: 'a' }]), 'a')
   assert.equal(pickBotChat([{ id: 'h', home: true, closed: true }]), null)
   assert.equal(pickBotChat([]), null)
+})
+
+test('reads the project an item is about from its links: a PR, a worker’s PR, then a GitHub URL', () => {
+  assert.equal(readProject([{ kind: 'url', ref: 'https://github.com/org/from-url/issues/3' }, { kind: 'pr', ref: 'org/from-pr#4' }]), 'org/from-pr')
+  assert.equal(readProject([{ kind: 'url', ref: 'https://github.com/org/from-url/issues/3' }, { kind: 'dispatch', ref: 'ctx_1', pr: { ref: 'org/worker-pr#9' } }]), 'org/worker-pr')
+  assert.equal(readProject([{ kind: 'url', ref: 'https://example.com/a/b' }, { kind: 'url', ref: 'https://github.com/org/repo.git' }]), 'org/repo')
+  assert.equal(readProject([{ kind: 'pr', ref: 'https://github.com/org/pr-url/pull/2' }]), 'org/pr-url')
+  // Nothing that names a repository: no project.
+  assert.equal(readProject([{ kind: 'dispatch', ref: 'ctx_1', pr: null }, { kind: 'file', ref: '/tmp/x.html' }, { kind: 'url', ref: 'https://example.com' }]), null)
+  assert.equal(readProject(undefined), null)
+  assert.equal(readProject([null, 'x']), null)
 })

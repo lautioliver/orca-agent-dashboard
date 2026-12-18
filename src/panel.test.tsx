@@ -178,7 +178,8 @@ test('counts what needs the person, what is in progress, the bots and the finish
 test('shows when each item that needs the person last moved, and no time when the CLI gave none', async () => {
   const view = await mount(panel, { host: mockHost({ requests: { 'dashboard.get': () => populated } }) })
   assert.ok(shows(view, 'Docs bot · 2 min. ago'), 'Docs bot · 2 min. ago')
-  assert.ok(shows(view, 'Docs bot · 25 min. ago'), 'Docs bot · 25 min. ago')
+  // #5 names no project: its header is the bot, so the line under it is only the time.
+  assert.ok(shows(view, '25 min. ago'), '25 min. ago')
   await view.unmount()
   const noTime = { ...populated, bots: [{ ...populated.bots![0], needsYou: populated.bots![0].needsYou.map((item) => ({ ...item, at: null })) }] }
   const bare = await mount(panel, { host: mockHost({ requests: { 'dashboard.get': () => noTime } }) })
@@ -214,10 +215,10 @@ test('a needs-you card shows the question the bot asks and its options, and stay
   const cards = view.findAll({ type: 'Box' }).filter((box) => box.props.background === 'warning' && box.props.radius === 'md')
   const asking = cards.find((card) => card.text.includes('#7 Approve the release notes draft'))
   assert.ok(asking, 'card #7')
-  assert.equal(asking.text, '#7 Approve the release notes draft Publish it with the known issues section, or wait for QA? Publish now Wait for QA Docs bot · 2 min. ago')
+  assert.equal(asking.text, 'handbook #7 Approve the release notes draft Publish it with the known issues section, or wait for QA? Publish now Wait for QA Docs bot · 2 min. ago')
   const quiet = cards.find((card) => card.text.includes('#5 Pick a name'))
   assert.ok(quiet, 'card #5')
-  assert.equal(quiet.text, '#5 Pick a name for the new guide, the one that explains how to set up a bot from scratch Docs bot · 25 min. ago')
+  assert.equal(quiet.text, 'Docs bot #5 Pick a name for the new guide, the one that explains how to set up a bot from scratch 25 min. ago')
   await view.unmount()
 })
 
@@ -283,5 +284,35 @@ test('says when a click could not open anything, until dismissed or a later clic
     assert.ok(!shows(view, 'Could not open it'))
   } finally {
     await view.unmount()
+  }
+})
+
+test('each needs-you card leads with its project, or the bot when no link names one', async () => {
+  const view = await mount(panel, { host: mockHost({ requests: { 'dashboard.get': () => populated } }) })
+  try {
+    const cards = view.findAll({ type: 'Box' }).filter((box) => box.props.background === 'warning' && box.props.radius === 'md')
+    const header = (label: string) => {
+      const card = cards.find((c) => c.text.includes(label))
+      assert.ok(card, label)
+      return view.findAll({ type: 'Badge' }).find((b) => b.path.startsWith(card.path))
+    }
+    const project = header('#7 Approve')
+    assert.equal(project?.text, 'handbook')
+    assert.equal(project?.props.tone, 'accent')
+    const fallback = header('#5 Pick a name')
+    assert.equal(fallback?.text, 'Docs bot')
+    assert.equal(fallback?.props.tone, 'neutral')
+  } finally {
+    await view.unmount()
+  }
+  // The filter finds an item by its project.
+  const filtered = await mount(panel, { host: mockHost({ requests: { 'dashboard.get': () => populated } }) })
+  try {
+    await filtered.press({ label: 'Filter' })
+    await filtered.type({ label: 'Filter by name, bot or workspace' }, 'example-org/hand')
+    assert.ok(shows(filtered, '#7 Approve the release notes draft'))
+    assert.ok(!shows(filtered, '#5 Pick a name for the new guide, the one that explains how to set up a bot from scratch'))
+  } finally {
+    await filtered.unmount()
   }
 })

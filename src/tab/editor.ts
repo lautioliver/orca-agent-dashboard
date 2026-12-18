@@ -38,6 +38,8 @@ h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; font-size: 
 .card[role=button]:hover { border-color: var(--orca-ring); background: color-mix(in srgb, var(--orca-accent) 60%, var(--orca-card)); }
 .card.warning[role=button]:hover { border-color: var(--amber); background: color-mix(in srgb, var(--amber) 16%, var(--orca-card)); }
 .card[role=button]:focus-visible { outline: 2px solid var(--orca-ring); outline-offset: 2px; }
+.card-head { margin-bottom: 2px; font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--orca-muted-foreground); overflow-wrap: anywhere; }
+.card-head.project { color: var(--amber); }
 .ask { margin-top: 6px; overflow-wrap: anywhere; }
 .card .top { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
 .name { font-weight: 600; overflow-wrap: anywhere; }
@@ -252,6 +254,7 @@ function needsCard(item: NeedsItemView): HTMLElement {
     el(
       'div',
       { class: 'grow' },
+      el('div', { class: item.header.isProject ? 'card-head project' : 'card-head', ...(item.header.full ? { title: item.header.full } : {}) }, item.header.text),
       el('div', { class: 'title' }, item.label),
       ...(item.ask ?? []).map((decision) =>
         el(
@@ -261,7 +264,7 @@ function needsCard(item: NeedsItemView): HTMLElement {
           decision.options.length ? el('div', { class: 'row' }, ...decision.options.map((text) => badge({ tone: 'neutral', text }))) : null
         )
       ),
-      el('div', { class: 'muted small', style: 'margin-top:4px' }, item.when ? `${item.bot} · ${item.when}` : item.bot)
+      item.byline ? el('div', { class: 'muted small', style: 'margin-top:4px' }, item.byline) : null
     )
   )
 }

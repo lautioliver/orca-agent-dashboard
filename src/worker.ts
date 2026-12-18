@@ -69,7 +69,7 @@ export const runCli: CliRunner = (cli, args) =>
     )
   })
 
-type RawItem = { number?: number; title?: string; status?: string; lastActivityAt?: number; question?: unknown; chat?: { id?: unknown } | null }
+type RawItem = { number?: number; title?: string; status?: string; lastActivityAt?: number; question?: unknown; chat?: { id?: unknown } | null; links?: unknown }
 
 /** The decisions an item's `question` holds. Newer hosts send the ask itself (`ask.questions`, each
  * with `prompt` and `options[].label`); every host sends `text`, where Orca writes the context, then
@@ -97,6 +97,27 @@ export function readQuestion(raw: unknown): ItemQuestion | null {
     .map(([head, ...rest]) => ({ prompt: head.trim().replace(/^\d+\.\s+/, ''), options: rest.map((line) => line.match(OPTION)![1].trim()) }))
   return decisions.length ? decisions : [{ prompt: text, options: [] }]
 }
+const REPO = /^([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#\d+$/
+const GITHUB_URL = /^https?:\/\/(?:www\.)?github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?(?:[/?#]|$)/
+
+/** The repository an item is about (`owner/repo`), from its links: a linked PR first, then a
+ * worker's PR, then a GitHub URL. null when no link names one. */
+export function readProject(links: unknown): string | null {
+  if (!Array.isArray(links)) return null
+  const refs = (pick: (l: { kind?: unknown; ref?: unknown; pr?: { ref?: unknown } | null }) => unknown) =>
+    links.map((l) => (l && typeof l === 'object' ? pick(l) : null)).filter((r): r is string => typeof r === 'string')
+  const fromPr = [...refs((l) => (l.kind === 'pr' ? l.ref : null)), ...refs((l) => (l.kind === 'dispatch' ? l.pr?.ref : null))]
+  for (const ref of fromPr) {
+    const m = ref.match(REPO) ?? ref.match(GITHUB_URL)
+    if (m) return m[1]
+  }
+  for (const ref of refs((l) => (l.kind === 'url' ? l.ref : null))) {
+    const m = ref.match(GITHUB_URL)
+    if (m) return m[1]
+  }
+  return null
+}
+
 type RawBot = { id: string; name: string; paused?: boolean }
 
 async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
@@ -144,7 +165,8 @@ export async function readBots(cli: string, run: CliRunner = runCli): Promise<Bo
           title: item.title?.trim() ?? '',
           at: typeof item.lastActivityAt === 'number' ? item.lastActivityAt : null,
           question: readQuestion(item.question),
-          chatId: typeof item.chat?.id === 'string' && item.chat.id ? item.chat.id : null
+          chatId: typeof item.chat?.id === 'string' && item.chat.id ? item.chat.id : null,
+          project: readProject(item.links)
         }))
     } catch (error) {
       card.error = (error as Error).message
