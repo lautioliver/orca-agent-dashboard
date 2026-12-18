@@ -4,7 +4,7 @@ An [Orca](https://github.com/stablyai/orca) plugin that shows, in one place, eve
 have and what each one is doing, plus the agents running in your workspaces. It opens as a
 right-sidebar panel or as a tab in the editor area.
 
-Status: early (`0.1.0`), tested on macOS only. English and Spanish.
+Status: early (`0.2.0`), tested on macOS only. English and Spanish.
 
 ![The dashboard in a tab, with made-up data](docs/images/tab.png)
 
