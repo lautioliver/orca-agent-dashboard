@@ -29,6 +29,20 @@ Status: early (`0.1.0`), tested on macOS only. English and Spanish.
 - **Status bar item**: "N bots need you", or "Bots: all clear".
 - **Bot photos** (tab only): a bot whose photo you uploaded in Orca shows it on its cards.
 
+## What a click does
+
+In the panel, click (or Tab to and press Enter on) a card's title; in the tab, the whole card is
+the button (Enter or Space), with what it does as its tooltip.
+
+| Click | Opens |
+| --- | --- |
+| A bot | Its Home chat (`orca bot chats open … --focus`), or its newest open chat when it has no Home chat open. |
+| An item, including the *Needs you* cards | The bot chat the item belongs to. Orca has no command to open an item on its own, so an item the CLI gives no chat for is not clickable. |
+| An agent | Its terminal (`terminal.focus`), which also shows its workspace. A row without a terminal (a worker without one, or a finished agent whose terminal is gone) opens its workspace (`workspace.open`). |
+
+A click only opens a bot, chat, workspace or terminal from the last snapshot; when something can
+no longer be opened (an item answered meanwhile, a bot with no open chat), the dashboard says so.
+
 It refreshes when any agent changes status, every `refreshSeconds` (default 60), and from the
 refresh button or the *Agent Dashboard: Refresh* command.
 
@@ -65,16 +79,22 @@ below: the tab is backed by a file.
 | --- | --- |
 | `trusted-worker` (a Node.js worker) | The plugin API has no bots yet, so the worker runs the `orca` CLI (`child_process.execFile`) to read them, and reads bot photos from Orca's data folder. |
 | `workspace:read` | `workspace.list` and `agents.list`, to list live agents and workers without a terminal. |
+| `workspace:write` | `terminal.focus` and `workspace.open`, so clicking an agent shows its terminal or workspace. It uses nothing else this grants. |
 | `agent:read` | `agent.status.changed` events, to refresh when an agent changes state. |
 | `settings:own` | Its own settings: `language`, `orcaCliPath`, `refreshSeconds`. |
 
-It does not ask for `workspace:write`, does not write to your workspaces (except the `.agentdash`
-file Orca creates when you open the tab, see below) and makes no network requests.
+It does not write to your workspaces (except the `.agentdash` file Orca creates when you open the
+tab, see below) and makes no network requests.
 
-The CLI commands it runs are read-only:
+The CLI commands it runs to read:
 
 - `orca bot list --json`
 - `orca bot item list --bot <name> --status needs_you --limit 100 --json` (one per bot)
+
+And only when you click a bot or an item:
+
+- `orca bot chats --bot <name> --json` (a bot: to find its Home chat)
+- `orca bot chats open <chat-id> --bot <name> --focus --json`
 
 ## Known limitations
 
@@ -97,7 +117,10 @@ The CLI commands it runs are read-only:
 - **Workers without a terminal** are shown per workspace: Orca does not say how many there are,
   which bot owns them, or when their state began.
 - **Remote Orca** (SSH or a paired server) is untested: the CLI reads the local Orca's bots.
-- Items and bots are not clickable yet, and at most 100 needs-you items per bot are read.
+- **Opening bot chats goes through the CLI.** `orca bot chats open` is not a plugin contract
+  either, and it changes Orca's window from outside the plugin API.
+- **An item opens its chat, not the item.** There is no command to open an item's own view.
+- At most 100 needs-you items per bot are read.
 
 More background in [docs/design-notes.md](docs/design-notes.md).
 
@@ -132,7 +155,8 @@ How the code is laid out:
 Un plugin de Orca que muestra todos tus bots (lo que te espera, lo que está en curso) y los
 agentes vivos de tus workspaces, en el panel lateral o en una pestaña. Se instala con
 `orca plugin install lautioliver/orca-agent-dashboard` y sigue el idioma de Orca (o el setting
-`language`). Depende del JSON del CLI de `orca`, la ruta del CLI solo se probó en macOS, la
+`language`). Al hacer clic en un bot se abre su chat; en un item, el chat del bot donde está; en un
+agente, su terminal (o su workspace si no tiene). Depende del JSON del CLI de `orca`, la ruta del CLI solo se probó en macOS, la
 pestaña crea un archivo `.agentdash` en el workspace y las fotos de los bots solo se ven en la
 pestaña.
 

@@ -38,10 +38,14 @@ with a handful of bots. `agent.status.changed` triggers a rebuild after a 1.5 s 
   marks their workspace `working` (or `permission`) with `terminalCount: 0`, so the dashboard shows
   one row per such workspace. It cannot tell how many agents run there, which bot owns them, or
   when the state began.
-- Needs-you items are not clickable: opening a bot's chat would need `orca bot chats open`, which
-  changes Orca's UI from outside the plugin contract.
-- Clicking an agent does not focus its terminal: `terminal.focus` needs `workspace:write`, a
-  capability this plugin does not ask for.
+- **Clicks.** The plugin API cannot open bot chats, so a click on a bot or an item runs
+  `orca bot chats open <chat-id> --bot <name> --focus` (the same CLI dependency as above, and it
+  changes Orca's window from outside the plugin contract). A bot opens its Home chat (the person's
+  first, from `orca bot chats --bot <name>`), else its newest open chat. An item opens its
+  `chat.id` from `orca bot item list`: Orca has no command to open an item's own view, so that is
+  the closest supported thing, and an item without a chat is not clickable. Agents use the host
+  API: `terminal.focus`, falling back to `workspace.open` when there is no terminal or it is gone;
+  both need `workspace:write`. The worker only opens ids from its last snapshot.
 - More than 100 needs-you items per bot are cut (the cursor is not followed).
 - `agents.list` is called once per workspace (up to 25), so many workspaces mean many calls.
 

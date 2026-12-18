@@ -2,7 +2,7 @@
 // (src/panel.tsx, Orca's components) and the tab (src/tab/editor.ts, a custom editor page).
 // Order, grouping, counts and every text live here; each entry only draws it.
 import type { Lang, Translate } from './i18n'
-import type { AgentRow, BotCard, CliError, ItemQuestion, Snapshot } from './protocol'
+import type { AgentRow, BotCard, CliError, ItemQuestion, OpenTarget, Snapshot } from './protocol'
 
 /** Needs-you titles shown per bot before "N more". */
 export const MAX_TITLES = 5
@@ -13,9 +13,12 @@ export type BadgeView = { tone: Tone; text: string }
 export type BotPhoto = { botId: string; avatar: string | null }
 /** A decision the bot asks, kept short: its question line and its first quick replies. */
 export type AskView = { prompt: string; options: string[] }
+/** What clicking a card does: `target` goes to the worker's `dashboard.open`, `hint` is the
+ * tooltip and the accessible description. A card without one is not clickable. */
+export type OpenAction = { target: OpenTarget; hint: string }
 /** `when` is the item's last activity ("2 min ago"), null when the CLI gave no time. `ask` is what
  * the bot asks, null when the item asks nothing. */
-export type NeedsItemView = { key: string; label: string; bot: string; photo: BotPhoto; when: string | null; ask: AskView[] | null }
+export type NeedsItemView = { key: string; label: string; bot: string; photo: BotPhoto; when: string | null; ask: AskView[] | null; open: OpenAction | null }
 
 /** How much of a question a card shows. */
 export const ASK_LIMITS = { decisions: 2, prompt: 140, options: 4 }
@@ -35,8 +38,8 @@ export function askView(question: ItemQuestion | null | undefined): AskView[] | 
     return { prompt: shorten(d.prompt, ASK_LIMITS.prompt), options: extra > 0 ? [...options, `+${extra}`] : options }
   })
 }
-export type BotView = { key: string; name: string; description: string | null; badges: BadgeView[]; photo: BotPhoto }
-export type AgentView = { key: string; name: string; where: string; state: BadgeView; since: string }
+export type BotView = { key: string; name: string; description: string | null; badges: BadgeView[]; photo: BotPhoto; open: OpenAction }
+export type AgentView = { key: string; name: string; where: string; state: BadgeView; since: string; open: OpenAction }
 export type SectionList<T> = { heading: string; rows: T[] }
 /** One of the counts at the top: what needs the person, what is in progress, bots, finished. */
 export type Chip = { key: 'needs' | 'inProgress' | 'bots' | 'done'; tone: Tone; count: number; label: string }
@@ -110,7 +113,14 @@ function botView(bot: BotCard, t: Translate): BotView {
   if (inProgress) badges.push({ tone: 'success', text: t('bots.inProgress', { count: inProgress }) })
   if (waiting) badges.push({ tone: 'neutral', text: t('bots.waiting', { count: waiting }) })
   const description = bot.error ? t('bots.itemsError', { detail: bot.error }) : bot.paused ? t('bots.paused') : null
-  return { key: bot.id, name: bot.name, description, badges, photo: { botId: bot.id, avatar: bot.avatar ?? null } }
+  return {
+    key: bot.id,
+    name: bot.name,
+    description,
+    badges,
+    photo: { botId: bot.id, avatar: bot.avatar ?? null },
+    open: { target: { kind: 'bot', botId: bot.id }, hint: t('open.bot', { bot: bot.name }) }
+  }
 }
 
 /** `query` is the filter's text: only what contains it (any case) is listed. */
@@ -136,7 +146,11 @@ function agentView(agent: AgentRow, t: Translate, clock: Clock): AgentView {
     since:
       agent.source === 'workspace'
         ? t('agents.lastActivity', { when: relativeTime(agent.stateStartedAt, clock.now, clock.lang) })
-        : relativeTime(agent.stateStartedAt, clock.now, clock.lang)
+        : relativeTime(agent.stateStartedAt, clock.now, clock.lang),
+    open: {
+      target: { kind: 'agent', workspaceId: agent.workspaceId, terminalId: agent.terminalId },
+      hint: agent.terminalId ? t('open.terminal') : t('open.workspace', { workspace: agent.workspaceName })
+    }
   }
 }
 
@@ -158,7 +172,8 @@ export function dashboardView(snap: Snapshot, t: Translate, clock: Clock): Dashb
         bot: b.name,
         photo: { botId: b.id, avatar: b.avatar ?? null },
         when: item.at === null || item.at === undefined ? null : relativeTime(item.at, clock.now, clock.lang),
-        ask: askView(item.question)
+        ask: askView(item.question),
+        open: item.chatId ? { target: { kind: 'item' as const, botId: b.id, chatId: item.chatId }, hint: t('open.item', { bot: b.name }) } : null
       }))
       .filter((item) => matches(query, item.label, item.bot))
   )

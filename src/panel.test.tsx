@@ -233,3 +233,55 @@ test('a long question is cut to a readable length, with at most four options and
   assert.ok(!shows(view, 'Five'), 'no fifth option')
   await view.unmount()
 })
+
+test('each card title opens what it names: the bot’s chat, the item’s chat, the agent’s terminal', async () => {
+  const opened: unknown[] = []
+  const host = mockHost({
+    requests: {
+      'dashboard.get': () => populated,
+      'dashboard.open': (target) => {
+        opened.push(target)
+        return { ok: true, opened: 'chat' }
+      }
+    }
+  })
+  const view = await mount(panel, { host })
+  // Unmount even when an assertion fails: the panel's clock would keep the run alive.
+  try {
+    await view.press({ type: 'Link', text: 'Docs bot' })
+    await view.press({ type: 'Link', text: '#7 Approve the release notes draft' })
+    await view.press({ type: 'Link', text: 'Fix the login redirect' })
+    assert.deepEqual(opened, [
+      { kind: 'bot', botId: 'bot-1' },
+      { kind: 'item', botId: 'bot-1', chatId: 'chat-docs-home' },
+      { kind: 'agent', workspaceId: 'ws-1', terminalId: 't1' }
+    ])
+    // An item the CLI gave no chat for is plain text, not a link.
+    assert.equal(view.find({ type: 'Link', text: /^#5 / }), null)
+    assert.ok(shows(view, '#5 Pick a name for the new guide, the one that explains how to set up a bot from scratch'))
+    assert.deepEqual(view.errors, [])
+    assert.deepEqual(view.refusals, [])
+  } finally {
+    await view.unmount()
+  }
+})
+
+test('says when a click could not open anything, until dismissed or a later click works', async () => {
+  let answer: { ok: true; opened: 'chat' } | { ok: false; error: string } = { ok: false, error: 'Triage bot has no open chat' }
+  const host = mockHost({ requests: { 'dashboard.get': () => populated, 'dashboard.open': () => answer } })
+  const view = await mount(panel, { host })
+  // Unmount even when an assertion fails: the panel's clock would keep the run alive.
+  try {
+    await view.press({ type: 'Link', text: 'Triage bot' })
+    assert.ok(shows(view, 'Could not open it'))
+    assert.ok(shows(view, 'Triage bot has no open chat'))
+    await view.press({ text: 'Dismiss' })
+    assert.ok(!shows(view, 'Could not open it'))
+    await view.press({ type: 'Link', text: 'Triage bot' })
+    answer = { ok: true, opened: 'chat' }
+    await view.press({ type: 'Link', text: 'Docs bot' })
+    assert.ok(!shows(view, 'Could not open it'))
+  } finally {
+    await view.unmount()
+  }
+})
