@@ -269,7 +269,10 @@ test('a refresh asked mid-build gets a build that read the CLI after it was aske
   const second = worker.request('dashboard.refresh') as Promise<Snapshot>
   const third = worker.request('dashboard.refresh') as Promise<Snapshot>
   release()
-  const [, b, c] = await Promise.all([first, second, third])
+  const [a, b, c] = await Promise.all([first, second, third])
+  // The caller that started the first build gets that build, without waiting for the next one.
+  assert.equal(a.bots?.[0].needsYou[0].title, 'Old title')
+  assert.ok(a.generatedAt <= b.generatedAt)
   assert.equal(b.bots?.[0].needsYou[0].title, 'New title')
   assert.equal(c.bots?.[0].needsYou[0].title, 'New title')
   assert.equal(builds, 2, 'requests during one build share one more build')
@@ -299,4 +302,53 @@ test('does not send a photo that grew past the limit after it was found', async 
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
+})
+
+test('the first caller waits for one build only, even when a refresh lands mid-build', async () => {
+  let builds = 0
+  let release: () => void = () => {}
+  const run = async (_cli: string, args: string[]) => {
+    if (args.join(' ') === 'bot list') return { bots: [{ id: 'b1', name: 'Docs bot' }] }
+    if (args[0] === 'bot' && args[1] === 'item') {
+      builds += 1
+      // The second build never ends: a caller that waited for it would never resolve.
+      if (builds === 1) await new Promise<void>((resolve) => (release = resolve))
+      else await new Promise(() => {})
+      return { items: [], counts: {} }
+    }
+    throw new Error('unexpected ' + args.join(' '))
+  }
+  const worker = await mountWorker({ default: (orca) => start(orca, { run, botsDirs: [] }), deactivate }, { host: host(), events: ['agent.status.changed'], commands: ['refresh'] })
+  const first = worker.request('dashboard.refresh') as Promise<Snapshot>
+  while (builds === 0) await new Promise((resolve) => setTimeout(resolve, 1))
+  void worker.request('dashboard.refresh')
+  release()
+  const done = await Promise.race([first.then(() => 'first resolved'), new Promise((resolve) => setTimeout(() => resolve('first still waiting'), 200))])
+  assert.equal(done, 'first resolved')
+  await worker.deactivate()
+})
+
+test('starting again stops the earlier start’s timers', async () => {
+  const calls: string[][] = []
+  const earlier: string[][] = []
+  const opts = { host: host(), events: ['agent.status.changed'], commands: ['refresh'] }
+  // Each start asks for a refresh 1.5 s after it begins.
+  const a = await mountWorker({ default: (orca) => start(orca, { run: fakeCli(earlier), botsDirs: [] }) }, opts)
+  const b = await mountWorker({ default: (orca) => start(orca, { run: fakeCli(calls), botsDirs: [] }), deactivate }, { ...opts, host: host() })
+  await new Promise((resolve) => setTimeout(resolve, 1700))
+  assert.deepEqual(earlier, [], 'the first start built nothing after the second began')
+  assert.ok(calls.length > 0, 'the second start did build')
+  await b.deactivate()
+  await a.deactivate()
+})
+
+test('counts the workspaces with terminals left unread past the cap', async () => {
+  const { MAX_WORKSPACES } = await import('./protocol')
+  const many = Array.from({ length: MAX_WORKSPACES + 2 }, (_, i) => ({ id: `ws-${i}`, kind: 'worktree', name: `w${i}`, path: `/x/${i}`, branch: `b${i}`, hostId: 'local', status: { state: 'working', unread: false, terminalCount: 1, lastActivityAt: i } }))
+  const h = mockHost({ results: { 'workspace.list': { truncated: false, workspaces: many }, 'agents.list': { agents: [] }, 'statusBar.update': { ok: true } } })
+  const worker = await mountWorker({ default: (orca) => start(orca, { run: fakeCli([]), botsDirs: [] }), deactivate }, { host: h, events: ['agent.status.changed'], commands: ['refresh'] })
+  const snap = (await worker.request('dashboard.refresh')) as Snapshot
+  assert.equal(snap.workspacesScanned, MAX_WORKSPACES)
+  assert.equal(snap.workspacesSkipped, 2)
+  await worker.deactivate()
 })

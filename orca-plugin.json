@@ -69,7 +69,7 @@
       {
         "key": "refreshSeconds",
         "title": "Refresh every (seconds)",
-        "description": "How often the worker re-reads bot items between agent status changes. 0 turns polling off; the minimum is 15.",
+        "description": "How often the worker re-reads bot items between agent status changes. 0 turns polling off; 1 to 14 count as 15, the shortest interval. / Cada cuánto el worker vuelve a leer los items de los bots entre cambios de estado de los agentes. 0 apaga el sondeo; de 1 a 14 cuentan como 15, el intervalo más corto.",
         "type": "integer",
         "default": 60,
         "minimum": 0,

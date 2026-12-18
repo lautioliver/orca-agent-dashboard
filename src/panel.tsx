@@ -20,14 +20,29 @@ import {
   set,
   settings,
   Skeleton,
+  Spinner,
   Stack,
   Text,
+  Toolbar,
   type OrcaNode,
   type PanelContext
 } from 'orca'
-import { pickLang, translator, type Lang } from './i18n'
+import { pickLang, translator, type Lang, type Translate } from './i18n'
 import type { Snapshot } from './protocol'
-import { dashboardView, type AgentView, type BotView, type Chip, type DashboardView, type NeedsItemView, type OpenAction } from './view'
+import {
+  dashboardView,
+  NO_CHIP,
+  pressChip,
+  type AgentView,
+  type BotView,
+  type Chip,
+  type ChipKey,
+  type ChipState,
+  type DashboardView,
+  type NeedsItemView,
+  type OpenAction,
+  type SectionKey
+} from './view'
 
 const snapshot = atom<Snapshot | null>(null)
 const loading = atom(false)
@@ -41,6 +56,9 @@ const TICK_MS = 30_000
 /** The filter: it only narrows what is already listed. */
 const filterOpen = atom(false)
 const query = atom('')
+/** What the counters at the top are doing: see pressChip. */
+const chips = atom<ChipState>(NO_CHIP)
+const press = (key: ChipKey) => set(chips, pressChip(read(chips), key))
 
 function toggleFilter(): void {
   const open = !read(filterOpen)
@@ -88,6 +106,8 @@ function CardTitle({ action, weight, children }: { action: OpenAction | null; we
  * "in 0 s", so the time is capped to now. */
 function receive(next: Snapshot): void {
   set(clock, Date.now())
+  // A new snapshot names what is there now: an old failed click no longer applies.
+  set(openError, null)
   set(snapshot, { ...next, generatedAt: Math.min(next.generatedAt, Date.now()) })
 }
 
@@ -111,28 +131,28 @@ function SectionHeading({ children }: { children: OrcaNode }) {
   return <Heading level={3}>{children}</Heading>
 }
 
-/** The counts at the top: amber for what needs the person, green for what is in progress. */
-function Chips({ chips }: { chips: Chip[] }) {
+/** The counts at the top: amber for what needs the person, green for what is in progress. Each
+ * is a button: the first press marks its section, a second shows only that section (solid while
+ * it does), and one more shows everything. The tooltip says what the next press does. */
+function Chips({ chips, label }: { chips: Chip[]; label: string }) {
   return (
-    <Box direction="row" wrap gap="xs">
+    <Toolbar label={label} gap="xs">
       {chips.map((chip) => (
-        <Box
-          key={chip.key}
-          direction="row"
-          gap="xs"
-          align="center"
-          paddingX="sm"
-          paddingY="xs"
-          radius="full"
-          border={chip.tone === 'neutral' ? true : chip.tone}
-          background={chip.tone === 'neutral' ? 'card' : chip.tone}
-        >
-          <Text size="sm" weight="semibold">
-            {String(chip.count)}
-          </Text>
-          <Text size="xs">{chip.label}</Text>
-        </Box>
+        <Button key={chip.key} size="sm" tone={chip.tone} variant={chip.pressed ? 'solid' : chip.focused ? 'outline' : 'ghost'} tooltip={chip.hint} onPress={() => press(chip.key)}>
+          {`${chip.count} ${chip.label}`}
+        </Button>
       ))}
+    </Toolbar>
+  )
+}
+
+/** A part of the page a counter can go to: outlined while it is the one the last press marked
+ * (the panel cannot scroll to it). */
+function Section({ id, focus, children }: { id: SectionKey; focus: SectionKey | null; children: OrcaNode }) {
+  if (focus !== id) return <Stack gap="xs">{children}</Stack>
+  return (
+    <Box gap="xs" padding="sm" radius="md" border="accent">
+      {children}
     </Box>
   )
 }
@@ -152,6 +172,12 @@ function NeedsCard({ item }: { item: NeedsItemView }) {
       {/* Which project this is about comes first; a bot name when no link names one. */}
       <Row gap="xs" align="center" wrap>
         <Badge tone={item.header.isProject ? 'accent' : 'neutral'}>{item.header.text}</Badge>
+        {/* Badges take no tooltip in a panel: the owner of owner/repo is written next to it. */}
+        {item.header.full && item.header.full !== item.header.text ? (
+          <Text size="xs" muted>
+            {item.header.full}
+          </Text>
+        ) : null}
       </Row>
       <CardTitle action={item.open} weight="medium">
         {item.label}
@@ -231,41 +257,60 @@ function Cards({ children }: { children: OrcaNode }) {
 }
 
 /** The same order as the tab: needs-you, live agents, bots, then the folds. */
-function Sections({ view, lang }: { view: DashboardView; lang: Lang }) {
-  const { needs, allClear, cliError, bots, agents } = view
+function Sections({ view, lang, t }: { view: DashboardView; lang: Lang; t: Translate }) {
+  const { needs, allClear, cliError, bots, agents, show, focus, forceOpen } = view
   return (
     <Stack gap="lg">
-      {view.summary.length ? <Chips chips={view.summary} /> : null}
+      {view.summary.length ? <Chips chips={view.summary} label={t('summary.label')} /> : null}
+      {view.only ? (
+        <Row gap="xs" align="center" wrap>
+          <Text size="sm" weight="medium">
+            {view.only.text}
+          </Text>
+          <Button size="sm" variant="ghost" icon="close" onPress={() => press(view.only!.key)}>
+            {view.only.clear}
+          </Button>
+        </Row>
+      ) : null}
+      {view.limits.map((line, i) => (
+        <Text key={`${i}:${line}`} size="xs" muted>
+          {line}
+        </Text>
+      ))}
       {view.noMatches ? (
         <Text size="sm" muted>
           {view.noMatches}
         </Text>
       ) : null}
       {/* What needs the person goes first: it is the reason to open this panel. */}
-      {needs ? (
-        <Stack gap="xs">
-          <Row gap="xs" align="center">
-            <SectionHeading>{needs.heading}</SectionHeading>
-            <Badge tone="warning">{String(needs.total)}</Badge>
-          </Row>
-          <Cards>
-            {needs.items.map((item) => (
-              <NeedsCard key={item.key} item={item} />
-            ))}
-          </Cards>
-          {needs.more.map((line, i) => (
-            <Text key={`${i}:${line}`} size="xs" muted>
-              {line}
-            </Text>
-          ))}
-        </Stack>
-      ) : null}
-      {allClear ? (
-        <Callout tone="success" icon="check" title={allClear.title}>
-          <Text size="sm" muted>
-            {allClear.text}
-          </Text>
-        </Callout>
+      {show.needs && (needs || allClear) ? (
+        <Section id="needs" focus={focus}>
+          {needs ? (
+            <Stack gap="xs">
+              <Row gap="xs" align="center">
+                <SectionHeading>{needs.heading}</SectionHeading>
+                <Badge tone="warning">{String(needs.total)}</Badge>
+              </Row>
+              <Cards>
+                {needs.items.map((item) => (
+                  <NeedsCard key={item.key} item={item} />
+                ))}
+              </Cards>
+              {needs.more.map((line, i) => (
+                <Text key={`${i}:${line}`} size="xs" muted>
+                  {line}
+                </Text>
+              ))}
+            </Stack>
+          ) : null}
+          {allClear ? (
+            <Callout tone="success" icon="check" title={allClear.title}>
+              <Text size="sm" muted>
+                {allClear.text}
+              </Text>
+            </Callout>
+          ) : null}
+        </Section>
       ) : null}
       {cliError ? (
         <Callout tone="danger" title={cliError.title} icon="error">
@@ -279,29 +324,31 @@ function Sections({ view, lang }: { view: DashboardView; lang: Lang }) {
           </Stack>
         </Callout>
       ) : null}
-      <Stack gap="xs">
-        <SectionHeading>{agents.heading}</SectionHeading>
-        {agents.partial ? (
-          <Text tone="warning" size="xs">
-            {agents.partial}
-          </Text>
-        ) : null}
-        {agents.empty ? <EmptyState icon="agent" title={agents.empty.title} description={agents.empty.text} /> : null}
-        {agents.live.length ? (
-          <Cards>
-            {agents.live.map((agent) => (
-              <AgentCard key={agent.key} agent={agent} lang={lang} />
-            ))}
-          </Cards>
-        ) : null}
-        {agents.noneLive ? (
-          <Text size="sm" muted>
-            {agents.noneLive}
-          </Text>
-        ) : null}
-      </Stack>
-      {bots ? (
+      {show.agents ? (
         <Stack gap="xs">
+          <SectionHeading>{agents.heading}</SectionHeading>
+          {agents.partial ? (
+            <Text tone="warning" size="xs">
+              {agents.partial}
+            </Text>
+          ) : null}
+          {agents.empty ? <EmptyState icon="agent" title={agents.empty.title} description={agents.empty.text} /> : null}
+          {agents.live.length ? (
+            <Cards>
+              {agents.live.map((agent) => (
+                <AgentCard key={agent.key} agent={agent} lang={lang} />
+              ))}
+            </Cards>
+          ) : null}
+          {agents.noneLive ? (
+            <Text size="sm" muted>
+              {agents.noneLive}
+            </Text>
+          ) : null}
+        </Stack>
+      ) : null}
+      {bots && show.bots && (bots.empty || bots.active.length || (show.idle && bots.idle)) ? (
+        <Section id="bots" focus={focus}>
           <SectionHeading>{bots.heading}</SectionHeading>
           {bots.empty ? <EmptyState icon="bot" title={bots.empty.title} description={bots.empty.text} /> : null}
           {bots.active.length ? (
@@ -311,12 +358,13 @@ function Sections({ view, lang }: { view: DashboardView; lang: Lang }) {
               ))}
             </Cards>
           ) : null}
-        </Stack>
+        </Section>
       ) : null}
-      {bots?.idle || agents.done ? (
+      {(show.idle && bots?.idle) || (show.done && agents.done) ? (
         <Stack gap="xs">
-          {bots?.idle ? (
-            <Collapsible title={bots.idle.heading} defaultOpen={bots.active.length === 0}>
+          {show.idle && bots?.idle ? (
+            // A counter that shows only the bots opens this fold; the key makes it start open.
+            <Collapsible key={forceOpen.idle ? 'idle:open' : 'idle'} title={bots.idle.heading} defaultOpen={forceOpen.idle || bots.active.length === 0}>
               <Cards>
                 {bots.idle.rows.map((bot) => (
                   <BotCardView key={bot.key} bot={bot} />
@@ -324,14 +372,16 @@ function Sections({ view, lang }: { view: DashboardView; lang: Lang }) {
               </Cards>
             </Collapsible>
           ) : null}
-          {agents.done ? (
-            <Collapsible title={agents.done.heading}>
-              <Cards>
-                {agents.done.rows.map((agent) => (
-                  <AgentCard key={agent.key} agent={agent} lang={lang} />
-                ))}
-              </Cards>
-            </Collapsible>
+          {show.done && agents.done ? (
+            <Section id="done" focus={focus}>
+              <Collapsible key={forceOpen.done ? 'done:open' : 'done'} title={agents.done.heading} defaultOpen={forceOpen.done}>
+                <Cards>
+                  {agents.done.rows.map((agent) => (
+                    <AgentCard key={agent.key} agent={agent} lang={lang} />
+                  ))}
+                </Cards>
+              </Collapsible>
+            </Section>
           ) : null}
         </Stack>
       ) : null}
@@ -344,7 +394,7 @@ export default function Panel() {
   const t = translator(lang)
   const snap = read(snapshot)
   const filtering = read(filterOpen)
-  const view = snap ? dashboardView(snap, t, { now: read(clock), lang, query: read(query) }) : null
+  const view = snap ? dashboardView(snap, t, { now: read(clock), lang, query: read(query), chips: read(chips) }) : null
   const busy = read(loading)
   const error = read(failure)
   return (
@@ -353,9 +403,19 @@ export default function Panel() {
         <Stack gap="none">
           <Text weight="semibold">{t('title')}</Text>
           {view ? (
-            <Text size="xs" muted>
-              {t('updated', { when: view.updated })}
-            </Text>
+            // While a refresh runs over a snapshot already shown, say so instead of its age.
+            busy ? (
+              <Row gap="xs" align="center">
+                <Spinner label={t('updating')} labelHidden />
+                <Text size="xs" muted>
+                  {t('updating')}
+                </Text>
+              </Row>
+            ) : (
+              <Text size="xs" muted>
+                {t('updated', { when: view.updated })}
+              </Text>
+            )
           ) : null}
         </Stack>
         <Row gap="xs" align="center">
@@ -411,7 +471,7 @@ export default function Panel() {
           </Stack>
         </Callout>
       ) : null}
-      {!view ? (error ? null : <Skeleton lines={6} label={t('loading')} />) : <Sections view={view} lang={lang} />}
+      {!view ? (error ? null : <Skeleton lines={6} label={t('loading')} />) : <Sections view={view} lang={lang} t={t} />}
     </Stack>
   )
 }

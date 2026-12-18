@@ -15,7 +15,12 @@ Status: early (`0.1.0`), tested on macOS only. English and Spanish.
 ## What it shows
 
 - **Counts at the top**: items that need you (amber), items in progress (green), bots and
-  finished agents.
+  finished agents. Each count is a button: the first click goes to its section (the tab scrolls
+  there and moves the keyboard to it; the panel, which cannot scroll, outlines it), a second click
+  on the same count shows only that section, and a third shows everything again. While one section
+  is shown alone, clicking another count switches to that one, and a *Show everything* button
+  clears it. *In progress* goes to the bots with something in progress. The tooltip says what the
+  next click does.
 - **Needs you first**: every item any bot is waiting on you for, across all bots. Each card leads
   with the project it is about (the repository of its linked PR or GitHub URL; the bot's name
   when no link names one), then shows the bot and when the item last moved (at most 5 per bot, then "N more"). When the bot asked a question
@@ -26,8 +31,15 @@ Status: early (`0.1.0`), tested on macOS only. English and Spanish.
   worker running without a terminal (for example a bot's worker) get one row each.
 - **One card per busy bot** with badges for *needs you*, *in progress* and *waiting*.
 - **Folds at the end** for bots with nothing open and finished agents.
-- **Filter** by title, bot, agent or workspace (case and accents ignored). It searches every
-  needs-you item the CLI returned, not only the 5 shown per bot.
+- **Filter** by title, bot, project, the question a bot asks and its options, agent (its task,
+  terminal title or kind, such as `claude`), state (`blocked`, `waiting`, in the plugin's language
+  or in English) or workspace. Case and accents are ignored. It searches every needs-you item the
+  CLI returned, not only the 5 shown per bot.
+- **Notes when something was left out**: agents are read from the 25 most recently active
+  workspaces with terminals, and at most 100 needs-you items per bot; past either cap a short note
+  says so.
+- **Updating**: while a refresh runs, the time under the title reads *Updating…*. A new snapshot
+  also clears a message about a click that could not open anything.
 - **Status bar item**: "N bots need you", or "Bots: all clear".
 - **Bot photos** (tab only): a bot whose photo you uploaded in Orca shows it on its cards.
 
@@ -73,7 +85,7 @@ below: the tab is backed by a file.
 | --- | --- | --- |
 | `language` | `auto` | `auto` follows Orca's language; `en` or `es` forces one. |
 | `orcaCliPath` | empty | Path to the `orca` CLI. Empty: the CLI inside the running Orca app, then `orca` on `PATH`. |
-| `refreshSeconds` | `60` | How often to re-read bot items. `0` turns polling off; the minimum is 15. |
+| `refreshSeconds` | `60` | How often to re-read bot items. `0` turns polling off; 1 to 14 count as 15, the shortest interval. |
 
 ## Access it asks for, and why
 
@@ -122,17 +134,20 @@ And only when you click a bot or an item:
 - **Opening bot chats goes through the CLI.** `orca bot chats open` is not a plugin contract
   either, and it changes Orca's window from outside the plugin API.
 - **An item opens its chat, not the item.** There is no command to open an item's own view.
-- At most 100 needs-you items per bot are read.
+- At most 100 needs-you items per bot are read, and agents from at most 25 workspaces with
+  terminals; the dashboard says when either cap left something out.
+- **Panel cards cannot show a tooltip.** Orca's panel badges take none, so the panel writes the
+  project's full `owner/repo` next to its name; the tab shows it as a tooltip.
 
 More background in [docs/design-notes.md](docs/design-notes.md).
 
 ## Develop
 
 ```sh
-npm install                 # only typescript and @types/node, for the typecheck
+npm install                 # typescript and @types/node for the typecheck, happy-dom for the tab's tests
 orca plugin types .
 npm run typecheck
-orca plugin test .          # panel and worker tests, with a fake CLI and a mock host
+orca plugin test .          # panel, tab and worker tests, with a fake CLI, a mock host and a fake DOM
 orca plugin check .         # renders the panel in the scenarios of src/panel.check.ts
 orca plugin validate .
 orca plugin dev watch . --check --shot ./.orca/shots --json
@@ -148,7 +163,8 @@ How the code is laid out:
 - `src/avatars.ts` finds bot photos for the tab.
 - `src/view.ts` works out what to show (order, grouping, counts, texts) for both entries.
 - `src/panel.tsx` draws the sidebar panel with Orca's components; `src/tab/editor.ts` draws the
-  tab in HTML styled from Orca's theme variables (custom editors cannot use the components).
+  tab in HTML styled from Orca's theme variables (custom editors cannot use the components). The
+  tab's top (title, buttons, filter field) is made once; only the body below it is drawn again.
 - `src/i18n.ts` holds the English and Spanish strings; `src/i18n.test.ts` fails when a key or
   placeholder is missing in one language.
 
@@ -158,7 +174,11 @@ Un plugin de Orca que muestra todos tus bots (lo que te espera, lo que está en 
 agentes vivos de tus workspaces, en el panel lateral o en una pestaña. Se instala con
 `orca plugin install lautioliver/orca-agent-dashboard` y sigue el idioma de Orca (o el setting
 `language`). Al hacer clic en un bot se abre su chat; en un item, el chat del bot donde está; en un
-agente, su terminal (o su workspace si no tiene). Depende del JSON del CLI de `orca`, la ruta del CLI solo se probó en macOS, la
+agente, su terminal (o su workspace si no tiene). Los totales de arriba son botones: el primer
+clic va a su sección, el segundo muestra solo esa sección y el tercero vuelve a mostrar todo. El
+filtro también busca en la pregunta del bot y sus opciones, en el estado del agente (`bloqueado`,
+`blocked`) y en su tipo (`claude`). Una nota avisa cuando quedaron workspaces (más de 25) o items
+(más de 100 por bot) sin leer, y mientras actualiza dice *Actualizando…*. Depende del JSON del CLI de `orca`, la ruta del CLI solo se probó en macOS, la
 pestaña crea un archivo `.agentdash` en el workspace y las fotos de los bots solo se ven en la
 pestaña.
 

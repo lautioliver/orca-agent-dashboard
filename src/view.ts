@@ -2,7 +2,7 @@
 // (src/panel.tsx, Orca's components) and the tab (src/tab/editor.ts, a custom editor page).
 // Order, grouping, counts and every text live here; each entry only draws it.
 import type { Lang, Translate } from './i18n'
-import type { AgentRow, BotCard, CliError, ItemQuestion, OpenTarget, Snapshot } from './protocol'
+import { MAX_WORKSPACES, NEEDS_PAGE, type AgentRow, type BotCard, type CliError, type ItemQuestion, type OpenTarget, type Snapshot } from './protocol'
 
 /** Needs-you titles shown per bot before "N more". */
 export const MAX_TITLES = 5
@@ -47,8 +47,30 @@ export function askView(question: ItemQuestion | null | undefined): AskView[] | 
 export type BotView = { key: string; name: string; description: string | null; badges: BadgeView[]; photo: BotPhoto; open: OpenAction }
 export type AgentView = { key: string; name: string; where: string; state: BadgeView; since: string; open: OpenAction }
 export type SectionList<T> = { heading: string; rows: T[] }
-/** One of the counts at the top: what needs the person, what is in progress, bots, finished. */
-export type Chip = { key: 'needs' | 'inProgress' | 'bots' | 'done'; tone: Tone; count: number; label: string }
+export type ChipKey = 'needs' | 'inProgress' | 'bots' | 'done'
+/** One of the counts at the top: what needs the person, what is in progress, bots, finished.
+ * Each is a button (see `pressChip`): `focused` when the last press went to its section,
+ * `pressed` when the view shows only that section. `hint` says what the next press does. */
+export type Chip = { key: ChipKey; tone: Tone; count: number; label: string; focused: boolean; pressed: boolean; hint: string }
+
+/** What the counters at the top are doing: the section the last press went to, and the one the
+ * view is narrowed to. */
+export type ChipState = { focused: ChipKey | null; only: ChipKey | null }
+export const NO_CHIP: ChipState = { focused: null, only: null }
+
+/** A press on a counter: the first goes to its section, a second on the same one shows only that
+ * section, and one more shows everything again. While the view is narrowed, another counter
+ * narrows it to its own section instead. */
+export function pressChip(state: ChipState, key: ChipKey): ChipState {
+  if (state.only === key) return NO_CHIP
+  if (state.only !== null) return { focused: key, only: key }
+  if (state.focused === key) return { focused: key, only: key }
+  return { focused: key, only: null }
+}
+
+/** The part of the page a counter goes to. In progress counts bots' items, so it goes to the bots. */
+export type SectionKey = 'needs' | 'bots' | 'done'
+export const CHIP_SECTION: Record<ChipKey, SectionKey> = { needs: 'needs', inProgress: 'bots', bots: 'bots', done: 'done' }
 
 export type DashboardView = {
   /** When the snapshot was built, as "20 s ago" in the plugin's language. */
@@ -58,6 +80,16 @@ export type DashboardView = {
   summary: Chip[]
   /** Set when the filter hides everything. */
   noMatches: string | null
+  /** Set while a counter narrows the view: what is shown, and the button that shows everything. */
+  only: { key: ChipKey; text: string; clear: string } | null
+  /** The section the last counter press went to, for the entries to scroll to and mark. */
+  focus: SectionKey | null
+  /** Which parts are drawn: a counter can narrow the view to one. */
+  show: { needs: boolean; agents: boolean; bots: boolean; idle: boolean; done: boolean }
+  /** Folds a counter opened; null leaves a fold as the person left it. */
+  forceOpen: { idle: boolean; done: boolean }
+  /** What was not read because of a cap, as short notes. Empty when nothing was left out. */
+  limits: string[]
   /** null when bots could not be read (see `cliError`) or there are none. */
   needs: { heading: string; total: number; items: NeedsItemView[]; more: string[] } | null
   allClear: { title: string; text: string } | null
@@ -85,10 +117,18 @@ const UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
   ['year', Infinity]
 ]
 
+/** One formatter per language: building one costs more than formatting with it. */
+const formats = new Map<Lang, Intl.RelativeTimeFormat>()
+export function relativeFormat(lang: Lang): Intl.RelativeTimeFormat {
+  let fmt = formats.get(lang)
+  if (!fmt) formats.set(lang, (fmt = new Intl.RelativeTimeFormat(lang, { numeric: 'always', style: 'short' })))
+  return fmt
+}
+
 /** "3 min ago" / "hace 3 min" in the plugin's language (Orca's own RelativeTime would follow
  * Orca's language instead of the `language` setting). Never in the future. */
 export function relativeTime(at: number, now: number, lang: Lang): string {
-  const fmt = new Intl.RelativeTimeFormat(lang, { numeric: 'always', style: 'short' })
+  const fmt = relativeFormat(lang)
   // -0, not 0: Intl reads +0 as "in 0 sec."
   let value = Math.min(-0, Math.round((at - now) / 1000))
   for (const [unit, size] of UNITS) {
@@ -129,8 +169,12 @@ function botView(bot: BotCard, t: Translate): BotView {
   }
 }
 
-/** `query` is the filter's text: only what contains it (any case) is listed. */
-type Clock = { now: number; lang: Lang; query?: string }
+/** `query` is the filter's text: only what contains it (any case) is listed. `chips` is what the
+ * counters at the top are doing (see `pressChip`). */
+type Clock = { now: number; lang: Lang; query?: string; chips?: ChipState }
+
+/** The words of a question the filter looks in: every decision and every option, uncut. */
+const questionTexts = (question: ItemQuestion | null | undefined) => (question ?? []).flatMap((d) => [d.prompt, ...d.options])
 
 /** True when the filter is empty or one of `texts` contains it, ignoring case and accents. */
 export function matches(query: string | undefined, ...texts: (string | null | undefined)[]): boolean {
@@ -171,7 +215,11 @@ export function dashboardView(snap: Snapshot, t: Translate, clock: Clock): Dashb
   const total = needy.reduce((sum, b) => sum + b.counts.needsYou, 0)
   const needsItems: NeedsItemView[] = needy.flatMap((b) =>
     b.needsYou
-      .map((item, i) => {
+      .map((item, i) => ({ item, i }))
+      // Filter before the cap, so a search finds an item past the first MAX_TITLES. The question
+      // is searched whole, not only the part a card shows.
+      .filter(({ item }) => matches(query, itemLabel(item), b.name, item.project, ...questionTexts(item.question)))
+      .map(({ item, i }) => {
         const when = item.at === null || item.at === undefined ? null : relativeTime(item.at, clock.now, clock.lang)
         const project = item.project ?? null
         return {
@@ -187,8 +235,6 @@ export function dashboardView(snap: Snapshot, t: Translate, clock: Clock): Dashb
           open: item.chatId ? { target: { kind: 'item' as const, botId: b.id, chatId: item.chatId }, hint: t('open.item', { bot: b.name }) } : null
         }
       })
-      // Filter before the cap, so a search finds an item past the first MAX_TITLES.
-      .filter((item) => matches(query, item.label, item.bot, item.project))
       .slice(0, MAX_TITLES)
   )
   const needsMore = needy
@@ -202,7 +248,10 @@ export function dashboardView(snap: Snapshot, t: Translate, clock: Clock): Dashb
       : null
 
   // The busiest first; bots with nothing open fold away.
-  const shownBots = bots.filter((b) => matches(query, b.name))
+  const chips = clock.chips ?? NO_CHIP
+  const only = chips.only
+  // In progress narrows the bots to those with something in progress.
+  const shownBots = bots.filter((b) => matches(query, b.name) && (only !== 'inProgress' || b.counts.inProgress > 0))
   const active = shownBots
     .filter((b) => openCount(b) > 0 || b.error)
     .sort((a, b) => b.counts.needsYou - a.counts.needsYou || openCount(b) - openCount(a) || a.name.localeCompare(b.name))
@@ -210,31 +259,62 @@ export function dashboardView(snap: Snapshot, t: Translate, clock: Clock): Dashb
 
   const byState = (a: AgentRow, b: AgentRow) => STATE_ORDER[a.state] - STATE_ORDER[b.state] || b.stateStartedAt - a.stateStartedAt
   const allDone = snap.agents.filter((a) => a.state === 'done')
-  const views = snap.agents.map((a) => ({ row: a, view: agentView(a, t, clock) })).filter(({ view }) => matches(query, view.name, view.where))
+  // The filter also looks at the agent's kind and terminal title (a task name hides them) and at
+  // its state, in the plugin's language and in English.
+  const views = snap.agents
+    .map((a) => ({ row: a, view: agentView(a, t, clock) }))
+    .filter(({ row, view }) => matches(query, view.name, view.where, row.agent, row.title, view.state.text, row.state))
   const live = views.filter(({ row }) => row.state !== 'done').sort((a, b) => byState(a.row, b.row)).map(({ view }) => view)
   const done = views.filter(({ row }) => row.state === 'done').sort((a, b) => byState(a.row, b.row)).map(({ view }) => view)
 
   const summary: Chip[] = []
+  const chip = (key: ChipKey, tone: Tone, count: number, label: string): Chip => {
+    const pressed = only === key
+    const focused = chips.focused === key
+    // What the next press does (see pressChip).
+    const hint = pressed ? t('chip.all') : only !== null || focused ? t('chip.only', { label }) : t('chip.focus', { label })
+    // A colour means there is something there: a zero stays neutral.
+    return { key, tone: count === 0 ? 'neutral' : tone, count, label, focused, pressed, hint }
+  }
   if (hasBots) {
     summary.push(
-      { key: 'needs', tone: 'warning', count: total, label: t('summary.needsYou') },
-      { key: 'inProgress', tone: 'success', count: bots.reduce((sum, b) => sum + b.counts.inProgress, 0), label: t('summary.inProgress') },
-      { key: 'bots', tone: 'neutral', count: bots.length, label: t('summary.bots') }
+      chip('needs', 'warning', total, t('summary.needsYou')),
+      chip('inProgress', 'success', bots.reduce((sum, b) => sum + b.counts.inProgress, 0), t('summary.inProgress')),
+      chip('bots', 'neutral', bots.length, t('summary.bots'))
     )
   }
-  if (hasBots || snap.agents.length > 0) summary.push({ key: 'done', tone: 'neutral', count: allDone.length, label: t('summary.done') })
-  // A colour means there is something there: a zero stays neutral.
-  for (const chip of summary) if (chip.count === 0) chip.tone = 'neutral'
+  if (hasBots || snap.agents.length > 0) summary.push(chip('done', 'neutral', allDone.length, t('summary.done')))
+  // A counter that is no longer drawn narrows nothing.
+  const onlyChip = summary.find((c) => c.key === only) ?? null
+  const section = onlyChip ? CHIP_SECTION[onlyChip.key] : null
+  const show = {
+    needs: section === null || section === 'needs',
+    agents: section === null,
+    bots: section === null || section === 'bots',
+    idle: section === null || (section === 'bots' && only === 'bots'),
+    done: section === null || section === 'done'
+  }
 
-  const nothingShown = !needs && active.length === 0 && idle.length === 0 && live.length === 0 && done.length === 0
+  const allClear = hasBots && total === 0 ? { title: t('needs.noneTitle'), text: t('needs.none') } : null
+  const nothingShown =
+    !(show.needs && (needs || allClear)) && !(show.bots && active.length) && !(show.idle && idle.length) && !(show.agents && live.length) && !(show.done && done.length)
   const filtered = query !== '' && (bots.length > 0 || snap.agents.length > 0) && nothingShown
+
+  const limits: string[] = []
+  if (snap.workspacesSkipped) limits.push(t('limits.workspaces', { max: MAX_WORKSPACES, count: snap.workspacesSkipped }))
+  for (const b of bots) if (b.counts.needsYou > NEEDS_PAGE) limits.push(t('limits.needs', { bot: b.name, max: NEEDS_PAGE }))
 
   return {
     updated: relativeTime(snap.generatedAt, clock.now, clock.lang),
     summary,
-    noMatches: filtered ? t('filter.none', { query }) : null,
+    noMatches: filtered ? t('filter.none', { query }) : onlyChip && nothingShown && !snap.botsError ? t('only.none') : null,
+    only: onlyChip ? { key: onlyChip.key, text: t('only.showing', { label: onlyChip.label }), clear: t('chip.all') } : null,
+    focus: chips.focused && summary.some((c) => c.key === chips.focused) ? CHIP_SECTION[chips.focused] : null,
+    show,
+    forceOpen: { idle: show.idle && section === 'bots', done: section === 'done' },
+    limits,
     needs,
-    allClear: hasBots && total === 0 ? { title: t('needs.noneTitle'), text: t('needs.none') } : null,
+    allClear,
     cliError: snap.botsError ? cliErrorView(snap.botsError, t) : null,
     bots: snap.botsError
       ? null

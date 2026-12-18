@@ -1,5 +1,9 @@
 // The panel <-> worker contract, declared once: src/panel.tsx and src/worker.ts both read it.
-export {}
+
+/** Live workspaces (those with open terminals) asked for agents per build, the most recent first. */
+export const MAX_WORKSPACES = 25
+/** Items per bot that `orca bot item list` gives in one page: the needs-you list stops here. */
+export const NEEDS_PAGE = 100
 
 /** Bot item statuses as `orca bot item list` reports them. */
 export type ItemStatus = 'needs_you' | 'in_progress' | 'waiting' | 'planned' | 'done' | 'cancelled'
@@ -56,8 +60,10 @@ export interface Snapshot {
   agents: AgentRow[]
   /** Workspaces whose agents could not be read, with the first errors. */
   agentsFailed: { count: number; detail: string } | null
-  /** Workspaces with open terminals that were asked for agents (capped). */
+  /** Workspaces with open terminals that were asked for agents (capped at MAX_WORKSPACES). */
   workspacesScanned: number
+  /** Workspaces with open terminals left unread because of the cap; 0 or absent when none. */
+  workspacesSkipped?: number
 }
 
 /** What a click asks the worker to open. Each names things by the ids of the last snapshot; the
