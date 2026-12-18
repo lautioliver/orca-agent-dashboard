@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "agent-dashboard",
   "name": "Agent Dashboard",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Every Orca bot (items that need you, in progress, waiting) and every live agent with its state and workspace, in a sidebar panel or a tab.",
   "license": "MIT",
   "engines": {
