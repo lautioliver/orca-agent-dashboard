@@ -45,7 +45,7 @@
       {
         "key": "language",
         "title": "Language / Idioma",
-        "description": "auto follows Orca's language (English unless Orca or the system is in Spanish). / auto sigue el idioma de Orca.",
+        "description": "auto follows Orca's language, or the system's when Orca gives none: Spanish if that one is Spanish, English otherwise. / auto sigue el idioma de Orca, o el del sistema si Orca no da ninguno: español si ese es español, inglés si no.",
         "type": "string",
         "default": "auto",
         "enum": [
