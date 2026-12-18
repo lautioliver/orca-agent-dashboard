@@ -13,6 +13,7 @@ import {
   Heading,
   IconButton,
   Input,
+  Link,
   plugin,
   read,
   Row,
@@ -26,7 +27,7 @@ import {
 } from 'orca'
 import { pickLang, translator, type Lang } from './i18n'
 import type { Snapshot } from './protocol'
-import { dashboardView, type AgentView, type BotView, type Chip, type DashboardView, type NeedsItemView } from './view'
+import { dashboardView, type AgentView, type BotView, type Chip, type DashboardView, type NeedsItemView, type OpenAction } from './view'
 
 const snapshot = atom<Snapshot | null>(null)
 const loading = atom(false)
@@ -60,6 +61,28 @@ async function load(name: 'dashboard.get' | 'dashboard.refresh'): Promise<void> 
 }
 
 const refresh = () => load('dashboard.refresh')
+
+/** Why the last click could not open what it named; cleared by the next click that works. */
+const openError = atom<string | null>(null)
+
+/** A click on a card's title: the worker opens the chat, terminal or workspace. */
+async function open(action: OpenAction): Promise<void> {
+  try {
+    const result = await plugin.request('dashboard.open', action.target, { timeoutMs: 30_000 })
+    set(openError, result.ok ? null : result.error)
+  } catch (error) {
+    set(openError, (error as Error).message)
+  }
+}
+
+/** A card's title. With an action it is a link (focusable, Enter opens it); without one, text. */
+function CardTitle({ action, weight, children }: { action: OpenAction | null; weight: 'medium' | 'semibold'; children: string }) {
+  return (
+    <Text size="sm" weight={weight}>
+      {action ? <Link onPress={() => open(action)}>{children}</Link> : children}
+    </Text>
+  )
+}
 
 /** Stores a snapshot. The worker's clock can be a few ms ahead of the panel's, which would read
  * "in 0 s", so the time is capped to now. */
@@ -126,9 +149,13 @@ function CardBox({ tone, children }: { tone?: 'warning'; children: OrcaNode }) {
 function NeedsCard({ item }: { item: NeedsItemView }) {
   return (
     <CardBox tone="warning">
-      <Text size="sm" weight="medium">
+      {/* Which project this is about comes first; a bot name when no link names one. */}
+      <Row gap="xs" align="center" wrap>
+        <Badge tone={item.header.isProject ? 'accent' : 'neutral'}>{item.header.text}</Badge>
+      </Row>
+      <CardTitle action={item.open} weight="medium">
         {item.label}
-      </Text>
+      </CardTitle>
       {item.ask?.map((decision) => (
         <Stack gap="xs">
           <Text size="sm">{decision.prompt}</Text>
@@ -141,9 +168,11 @@ function NeedsCard({ item }: { item: NeedsItemView }) {
           ) : null}
         </Stack>
       ))}
-      <Text size="xs" muted>
-        {item.when ? `${item.bot} · ${item.when}` : item.bot}
-      </Text>
+      {item.byline ? (
+        <Text size="xs" muted>
+          {item.byline}
+        </Text>
+      ) : null}
     </CardBox>
   )
 }
@@ -151,9 +180,9 @@ function NeedsCard({ item }: { item: NeedsItemView }) {
 function BotCardView({ bot }: { bot: BotView }) {
   return (
     <CardBox>
-      <Text size="sm" weight="semibold">
+      <CardTitle action={bot.open} weight="semibold">
         {bot.name}
-      </Text>
+      </CardTitle>
       {bot.description ? (
         <Text size="xs" muted>
           {bot.description}
@@ -174,9 +203,9 @@ function AgentCard({ agent, lang }: { agent: AgentView; lang: Lang }) {
   return (
     <CardBox>
       <Row justify="between" align="start" gap="xs">
-        <Text size="sm" weight="semibold">
+        <CardTitle action={agent.open} weight="semibold">
           {agent.name}
-        </Text>
+        </CardTitle>
         <Badge tone={agent.state.tone}>{agent.state.text.toLocaleUpperCase(lang)}</Badge>
       </Row>
       <Text size="xs" muted>
@@ -359,6 +388,18 @@ export default function Panel() {
             <Row>
               <Button size="sm" variant="outline" icon="refresh" disabled={busy} onPress={refresh}>
                 {t('retry')}
+              </Button>
+            </Row>
+          </Stack>
+        </Callout>
+      ) : null}
+      {read(openError) ? (
+        <Callout tone="danger" title={t('open.failed')} icon="error">
+          <Stack gap="sm">
+            <Code block>{read(openError) ?? ''}</Code>
+            <Row>
+              <Button size="sm" variant="outline" onPress={() => set(openError, null)}>
+                {t('open.dismiss')}
               </Button>
             </Row>
           </Stack>

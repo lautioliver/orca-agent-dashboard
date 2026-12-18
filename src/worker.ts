@@ -8,7 +8,7 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import type { AgentRow, BotCard, CliError, ItemQuestion, Snapshot } from './protocol'
+import type { AgentRow, BotCard, CliError, ItemQuestion, OpenResult, OpenTarget, Snapshot } from './protocol'
 import { botsDirs, findAvatars, readAvatar, type AvatarFile } from './avatars'
 import { pickLang, translator, type Lang } from './i18n'
 
@@ -69,7 +69,7 @@ export const runCli: CliRunner = (cli, args) =>
     )
   })
 
-type RawItem = { number?: number; title?: string; status?: string; lastActivityAt?: number; question?: unknown }
+type RawItem = { number?: number; title?: string; status?: string; lastActivityAt?: number; question?: unknown; chat?: { id?: unknown } | null; links?: unknown }
 
 /** The decisions an item's `question` holds. Newer hosts send the ask itself (`ask.questions`, each
  * with `prompt` and `options[].label`); every host sends `text`, where Orca writes the context, then
@@ -97,6 +97,27 @@ export function readQuestion(raw: unknown): ItemQuestion | null {
     .map(([head, ...rest]) => ({ prompt: head.trim().replace(/^\d+\.\s+/, ''), options: rest.map((line) => line.match(OPTION)![1].trim()) }))
   return decisions.length ? decisions : [{ prompt: text, options: [] }]
 }
+const REPO = /^([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#\d+$/
+const GITHUB_URL = /^https?:\/\/(?:www\.)?github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?(?:[/?#]|$)/
+
+/** The repository an item is about (`owner/repo`), from its links: a linked PR first, then a
+ * worker's PR, then a GitHub URL. null when no link names one. */
+export function readProject(links: unknown): string | null {
+  if (!Array.isArray(links)) return null
+  const refs = (pick: (l: { kind?: unknown; ref?: unknown; pr?: { ref?: unknown } | null }) => unknown) =>
+    links.map((l) => (l && typeof l === 'object' ? pick(l) : null)).filter((r): r is string => typeof r === 'string')
+  const fromPr = [...refs((l) => (l.kind === 'pr' ? l.ref : null)), ...refs((l) => (l.kind === 'dispatch' ? l.pr?.ref : null))]
+  for (const ref of fromPr) {
+    const m = ref.match(REPO) ?? ref.match(GITHUB_URL)
+    if (m) return m[1]
+  }
+  for (const ref of refs((l) => (l.kind === 'url' ? l.ref : null))) {
+    const m = ref.match(GITHUB_URL)
+    if (m) return m[1]
+  }
+  return null
+}
+
 type RawBot = { id: string; name: string; paused?: boolean }
 
 async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
@@ -143,7 +164,9 @@ export async function readBots(cli: string, run: CliRunner = runCli): Promise<Bo
           number: item.number ?? null,
           title: item.title?.trim() ?? '',
           at: typeof item.lastActivityAt === 'number' ? item.lastActivityAt : null,
-          question: readQuestion(item.question)
+          question: readQuestion(item.question),
+          chatId: typeof item.chat?.id === 'string' && item.chat.id ? item.chat.id : null,
+          project: readProject(item.links)
         }))
     } catch (error) {
       card.error = (error as Error).message
@@ -208,6 +231,56 @@ export async function readAgents(orca: OrcaWorkerApi): Promise<{ agents: AgentRo
     agents: rows,
     scanned: live.length,
     failed: failures.length ? { count: failures.length, detail: failures.slice(0, 3).join('; ') } : null
+  }
+}
+
+type RawChat = { id?: unknown; home?: boolean; homeOf?: string; closed?: boolean }
+
+/** The chat a click on a bot opens: its Home chat (the person's own first), else its newest open
+ * chat. null when the bot has no open chat. */
+export function pickBotChat(chats: RawChat[]): string | null {
+  const open = chats.filter((c) => typeof c.id === 'string' && c.id && !c.closed)
+  const home = open.find((c) => c.home && c.homeOf === 'owner') ?? open.find((c) => c.home)
+  return ((home ?? open[0])?.id as string | undefined) ?? null
+}
+
+/** Opens what the person clicked. Every id is checked against the snapshot the panel drew from,
+ * so a click can only open a bot, chat, workspace or terminal the dashboard listed. */
+export async function openTarget(orca: OrcaWorkerApi, target: OpenTarget, snapshot: Snapshot | null, cli: string, run: CliRunner): Promise<OpenResult> {
+  const fail = (error: unknown): OpenResult => ({ ok: false, error: error instanceof Error ? error.message : String(error) })
+  if (!snapshot) return fail('nothing listed yet')
+  try {
+    if (target.kind === 'agent') {
+      const row = snapshot.agents.find((a) => a.workspaceId === target.workspaceId && (target.terminalId === null || a.terminalId === target.terminalId))
+      if (!row) return fail('that agent is no longer listed')
+      if (row.terminalId && target.terminalId) {
+        try {
+          await orca.host.call('terminal.focus', { terminalId: row.terminalId })
+          return { ok: true, opened: 'terminal' }
+        } catch (error) {
+          orca.log(`terminal.focus failed, opening the workspace: ${(error as Error).message}`)
+        }
+      }
+      await orca.host.call('workspace.open', { workspaceId: row.workspaceId })
+      return { ok: true, opened: 'workspace' }
+    }
+    const bot = (snapshot.bots ?? []).find((b) => b.id === target.botId)
+    if (!bot) return fail('that bot is no longer listed')
+    let chatId: string | null
+    if (target.kind === 'item') {
+      chatId = bot.needsYou.some((item) => item.chatId === target.chatId) ? target.chatId : null
+      if (!chatId) return fail('that item is no longer listed')
+    } else {
+      const listed = (await run(cli, ['bot', 'chats', '--bot', bot.name])) as { chats?: RawChat[] }
+      chatId = pickBotChat(listed.chats ?? [])
+      if (!chatId) return fail(`${bot.name} has no open chat`)
+    }
+    // Ids come from the CLI itself; still, never pass one that the CLI could read as a flag.
+    if (!/^[A-Za-z0-9][\w:.-]*$/.test(chatId)) return fail(`not a chat id: ${chatId}`)
+    await run(cli, ['bot', 'chats', 'open', chatId, '--bot', bot.name, '--focus'])
+    return { ok: true, opened: 'chat' }
+  } catch (error) {
+    return fail(error instanceof CliNotFound ? `orca CLI not found (${error.path})` : error)
   }
 }
 
@@ -341,6 +414,10 @@ export function start(
     const file = avatars.get(botId)
     if (!file || file.key !== key) return { dataUrl: null }
     return { dataUrl: await readAvatar(file).catch(() => null) }
+  })
+  orca.panels.handle('dashboard.open', async (target) => {
+    const cli = resolveCli(await orca.settings.get('orcaCliPath').catch(() => undefined), resourcesPath)
+    return openTarget(orca, target, last, cli.path, run)
   })
   orca.panels.handle('dashboard.get', async (input) => {
     notePanel(input)

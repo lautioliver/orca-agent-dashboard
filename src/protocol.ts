@@ -15,8 +15,11 @@ export interface BotCard {
   paused: boolean
   counts: { needsYou: number; inProgress: number; waiting: number }
   /** The items that need the person, newest change first. `at` is the item's last activity
-   * (`lastActivityAt` from `orca bot item list`), null when the CLI gave none. */
-  needsYou: { number: number | null; title: string; at: number | null; question: ItemQuestion | null }[]
+   * (`lastActivityAt` from `orca bot item list`), null when the CLI gave none. `chatId` is the
+   * bot chat the item belongs to (`chat.id`), which is what clicking the item opens; null when
+   * the CLI gave none. `project` is the repository the item is about (`owner/repo`), read from
+   * its linked PRs, workers' PRs and GitHub URLs; null when none names one. */
+  needsYou: { number: number | null; title: string; at: number | null; question: ItemQuestion | null; chatId?: string | null; project?: string | null }[]
   /** Set when this bot's items could not be read; the card still shows. */
   error: string | null
   /** Changes when the bot's uploaded photo does; null for a mascot or no photo. The tab asks
@@ -57,6 +60,20 @@ export interface Snapshot {
   workspacesScanned: number
 }
 
+/** What a click asks the worker to open. Each names things by the ids of the last snapshot; the
+ * worker checks them against it before acting.
+ * - `bot`: the bot's Home chat (`orca bot chats open … --focus`).
+ * - `item`: the bot chat the item belongs to (Orca has no command to open an item by itself).
+ * - `agent`: the agent's terminal (`terminal.focus`), or its workspace (`workspace.open`) when it
+ *   has none or the terminal cannot be focused. */
+export type OpenTarget =
+  | { kind: 'bot'; botId: string }
+  | { kind: 'item'; botId: string; chatId: string }
+  | { kind: 'agent'; workspaceId: string; terminalId: string | null }
+
+/** `opened` says what was shown; `error` is the CLI's or host's message, for the panel to word. */
+export type OpenResult = { ok: true; opened: 'chat' | 'terminal' | 'workspace' } | { ok: false; error: string }
+
 declare module 'orca' {
   interface PluginRequests {
     /** The last snapshot, or a fresh one when there is none yet. `locale` is the panel's
@@ -67,6 +84,9 @@ declare module 'orca' {
     /** A bot's uploaded photo as a PNG data URL, or null. `key` is the one the snapshot gave, so
      * a stale request gets null instead of another photo. */
     'dashboard.avatar': { input: { botId: string; key: string }; output: { dataUrl: string | null } }
+    /** Opens what the person clicked: a bot's chat, an item's chat, or an agent's terminal or
+     * workspace. Never throws for a failed open: `ok: false` carries why. */
+    'dashboard.open': { input: OpenTarget; output: OpenResult }
   }
   interface PluginPanelEvents {
     /** Posted to every open panel after each rebuild. */

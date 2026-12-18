@@ -4,7 +4,7 @@
 // custom editors cannot use Orca's components. Colours and fonts come from Orca's theme variables.
 import { pickLang, translator } from '../i18n'
 import type { Snapshot } from '../protocol'
-import { dashboardView, type BotPhoto, type AgentView, type BadgeView, type BotView, type DashboardView, type NeedsItemView } from '../view'
+import { dashboardView, type BotPhoto, type AgentView, type BadgeView, type BotView, type DashboardView, type NeedsItemView, type OpenAction } from '../view'
 
 const style = document.createElement('style')
 style.textContent = `
@@ -29,9 +29,17 @@ h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; font-size: 
 .grid { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); list-style: none; margin: 0; padding: 0; }
 @media (min-width: 720px) { .grid.two, .grid.three { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (min-width: 1040px) { .grid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.grid > li { display: flex; min-width: 0; }
+.grid > li > .card { flex: 1; min-width: 0; }
 .card { display: flex; gap: 10px; padding: 12px 14px; border: 1px solid var(--orca-border); border-radius: calc(var(--orca-radius) + 2px); background: var(--orca-card); }
 .card.warning { border-color: color-mix(in srgb, var(--amber) 45%, transparent); background: color-mix(in srgb, var(--amber) 9%, var(--orca-card)); }
 .card.warning > .icon { color: var(--amber); }
+.card[role=button] { cursor: pointer; transition: border-color .12s, background-color .12s; }
+.card[role=button]:hover { border-color: var(--orca-ring); background: color-mix(in srgb, var(--orca-accent) 60%, var(--orca-card)); }
+.card.warning[role=button]:hover { border-color: var(--amber); background: color-mix(in srgb, var(--amber) 16%, var(--orca-card)); }
+.card[role=button]:focus-visible { outline: 2px solid var(--orca-ring); outline-offset: 2px; }
+.card-head { margin-bottom: 2px; font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--orca-muted-foreground); overflow-wrap: anywhere; }
+.card-head.project { color: var(--amber); }
 .ask { margin-top: 6px; overflow-wrap: anywhere; }
 .card .top { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
 .name { font-weight: 600; overflow-wrap: anywhere; }
@@ -91,6 +99,8 @@ const ICONS = {
 
 let snapshot: Snapshot | null = null
 let failure: string | null = null
+/** Why the last click could not open what it named; cleared by the next click that works. */
+let openFailure: string | null = null
 let busy = false
 let language: unknown = 'auto'
 // The filter only narrows what is already listed. Its field is made once and kept across
@@ -172,10 +182,41 @@ function botImage(photo: BotPhoto, fallback: keyof typeof ICONS): Element {
   return el('img', { class: 'avatar', src: cached, alt: '' })
 }
 
+/** A list entry holding one card. With an action the card is a button: focusable, opened by a
+ * click, Enter or Space, with the action as its tooltip. */
+function cardItem(key: string, className: string, action: OpenAction | null, ...children: (Node | string | null)[]): HTMLElement {
+  const card = el('div', { class: className }, ...children)
+  if (action) {
+    card.dataset.key = key
+    card.setAttribute('role', 'button')
+    card.setAttribute('tabindex', '0')
+    card.setAttribute('title', action.hint)
+    card.setAttribute('aria-description', action.hint)
+    card.addEventListener('click', () => void open(action))
+    card.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return
+      event.preventDefault()
+      void open(action)
+    })
+  }
+  return el('li', {}, card)
+}
+
+async function open(action: OpenAction): Promise<void> {
+  try {
+    const result = await orca.plugin.request('dashboard.open', action.target, { timeoutMs: 30_000 })
+    openFailure = result.ok ? null : result.error
+  } catch (error) {
+    openFailure = (error as Error).message
+  }
+  render()
+}
+
 function botCard(bot: BotView): HTMLElement {
-  return el(
-    'li',
-    { class: 'card' },
+  return cardItem(
+    `bot:${bot.key}`,
+    'card',
+    bot.open,
     botImage(bot.photo, 'bot'),
     el(
       'div',
@@ -190,9 +231,10 @@ function botCard(bot: BotView): HTMLElement {
 const STATE_ICON = { success: 'working', danger: 'blocked', warning: 'waiting', neutral: 'done', accent: 'working' } as const
 
 function agentCard(agent: AgentView): HTMLElement {
-  return el(
-    'li',
-    { class: 'card' },
+  return cardItem(
+    `agent:${agent.key}`,
+    'card',
+    agent.open,
     el(
       'div',
       { class: 'grow' },
@@ -204,13 +246,15 @@ function agentCard(agent: AgentView): HTMLElement {
 }
 
 function needsCard(item: NeedsItemView): HTMLElement {
-  return el(
-    'li',
-    { class: 'card warning' },
+  return cardItem(
+    `item:${item.key}`,
+    'card warning',
+    item.open,
     botImage(item.photo, 'bell'),
     el(
       'div',
       { class: 'grow' },
+      el('div', { class: item.header.isProject ? 'card-head project' : 'card-head', ...(item.header.full ? { title: item.header.full } : {}) }, item.header.text),
       el('div', { class: 'title' }, item.label),
       ...(item.ask ?? []).map((decision) =>
         el(
@@ -220,7 +264,7 @@ function needsCard(item: NeedsItemView): HTMLElement {
           decision.options.length ? el('div', { class: 'row' }, ...decision.options.map((text) => badge({ tone: 'neutral', text }))) : null
         )
       ),
-      el('div', { class: 'muted small', style: 'margin-top:4px' }, item.when ? `${item.bot} · ${item.when}` : item.bot)
+      item.byline ? el('div', { class: 'muted small', style: 'margin-top:4px' }, item.byline) : null
     )
   )
 }
@@ -304,6 +348,8 @@ function render(): void {
   document.documentElement.lang = lang()
   const view = snapshot ? dashboardView(snapshot, tr, { now: Date.now(), lang: lang(), query }) : null
   const typing = document.activeElement === filterInput
+  // A redraw replaces every card: keep the keyboard on the one that had it.
+  const focusedCard = (document.activeElement as HTMLElement | null)?.dataset?.key ?? null
   // Keep which folds are open across redraws.
   const open = new Set(Array.from(root.querySelectorAll('details[open] > summary')).map((s) => s.textContent?.replace(/\d+/g, '') ?? ''))
   const refreshButton = el('button', { type: 'button', 'aria-label': busy ? tr('refreshing') : tr('refresh'), title: tr('refresh') }, icon('refresh'), tr('refresh'))
@@ -331,10 +377,19 @@ function render(): void {
     retry.addEventListener('click', () => void load('dashboard.refresh'))
     body.push(el('div', { class: 'callout danger', role: 'alert', style: 'margin-bottom:20px' }, el('strong', {}, tr('workerFailed')), el('pre', {}, failure), el('div', { class: 'row', style: 'margin-top:8px' }, retry)))
   }
+  if (openFailure) {
+    const dismiss = el('button', { type: 'button' }, tr('open.dismiss'))
+    dismiss.addEventListener('click', () => {
+      openFailure = null
+      render()
+    })
+    body.push(el('div', { class: 'callout danger', role: 'alert', style: 'margin-bottom:20px' }, el('strong', {}, tr('open.failed')), el('pre', {}, openFailure), el('div', { class: 'row', style: 'margin-top:8px' }, dismiss)))
+  }
   if (view) body.push(...sections(view))
   else if (!failure) body.push(el('div', { role: 'status', 'aria-label': tr('loading') }, ...Array.from({ length: 6 }, () => el('div', { class: 'skeleton' }))))
   root.replaceChildren(header, ...body.filter((n): n is HTMLElement => n !== null))
   if (typing) filterInput.focus()
+  if (focusedCard) (Array.from(root.querySelectorAll<HTMLElement>('[data-key]')).find((card) => card.dataset.key === focusedCard))?.focus()
   for (const summary of Array.from(root.querySelectorAll('details > summary'))) {
     if (open.has(summary.textContent?.replace(/\d+/g, '') ?? '')) summary.parentElement?.setAttribute('open', '')
   }

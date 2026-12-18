@@ -1,11 +1,11 @@
 // Runs the worker over a mock host with a fake orca CLI: no real CLI or bot is touched.
-import { assert, mockHost, mountWorker, test } from 'orca/testing'
-import { CliNotFound, deactivate, readQuestion, resolveCli, start } from './worker'
+import { assert, hostError, mockHost, mountWorker, test } from 'orca/testing'
+import { CliNotFound, deactivate, pickBotChat, readProject, readQuestion, resolveCli, start } from './worker'
 import type { Snapshot } from './protocol'
 
 const items: Record<string, unknown> = {
   'Docs bot': {
-    items: [{ number: 7, title: 'Approve the release notes draft', status: 'needs_you', lastActivityAt: 1_700_000_000_000, question: { eventId: 'e1', text: 'Ship it?\n   - Yes\n   - No' } }],
+    items: [{ number: 7, title: 'Approve the release notes draft', status: 'needs_you', lastActivityAt: 1_700_000_000_000, question: { eventId: 'e1', text: 'Ship it?\n   - Yes\n   - No' }, chat: { id: 'chat-task', kind: 'chat', title: 'Release notes' }, links: [{ kind: 'dispatch', ref: 'ctx_1' }, { kind: 'pr', ref: 'example-org/handbook#12' }] }],
     counts: { needs_you: 1, in_progress: 2, waiting: 1, done: 9 }
   },
   'Triage bot': { items: [], counts: { in_progress: 1 } }
@@ -15,6 +15,12 @@ function fakeCli(calls: string[][]) {
   return async (_cli: string, args: string[]) => {
     calls.push(args)
     if (args.join(' ') === 'bot list') return { bots: [{ id: 'b1', name: 'Docs bot' }, { id: 'b2', name: 'Triage bot' }, { id: 'b3', name: 'Broken bot' }] }
+    if (args.join(' ') === 'bot chats --bot Docs bot') {
+      return { chats: [{ id: 'chat-old', home: true, homeOf: 'owner', closed: true }, { id: 'chat-task', home: false }, { id: 'chat-home', home: true, homeOf: 'owner', closed: false }] }
+    }
+    if (args.join(' ') === 'bot chats --bot Triage bot') return { chats: [] }
+    if (args.join(' ') === 'bot chats --bot Broken bot') return { chats: [{ id: '--environment=elsewhere', home: true }] }
+    if (args[0] === 'bot' && args[1] === 'chats' && args[2] === 'open') return { opened: true }
     if (args[0] === 'bot' && args[1] === 'item') {
       const name = args[args.indexOf('--bot') + 1]
       if (!(name in items)) throw new Error('invalid_argument: No bot named ' + name)
@@ -48,7 +54,9 @@ test('builds bot cards from the CLI and agents from the host, and updates the st
   assert.equal(snap.botsError, null)
   const [docs, triage, broken] = snap.bots ?? []
   assert.deepEqual(docs.counts, { needsYou: 1, inProgress: 2, waiting: 1 })
-  assert.deepEqual(docs.needsYou, [{ number: 7, title: 'Approve the release notes draft', at: 1_700_000_000_000, question: [{ prompt: 'Ship it?', options: ['Yes', 'No'] }] }])
+  assert.deepEqual(docs.needsYou, [
+    { number: 7, title: 'Approve the release notes draft', at: 1_700_000_000_000, question: [{ prompt: 'Ship it?', options: ['Yes', 'No'] }], chatId: 'chat-task', project: 'example-org/handbook' }
+  ])
   assert.deepEqual(triage.counts, { needsYou: 0, inProgress: 1, waiting: 0 })
   assert.match(broken.error ?? '', /No bot named Broken bot/)
   // Only the workspace with terminals is asked for agents.
@@ -153,4 +161,87 @@ test('reads what an item asks: the ask itself, the text Orca writes for it, or p
   assert.equal(readQuestion(null), null)
   assert.equal(readQuestion(undefined), null)
   assert.equal(readQuestion({ eventId: 'e', text: '  ' }), null)
+})
+
+test('a click on a bot opens its Home chat, and one on an item opens the item’s chat', async () => {
+  const calls: string[][] = []
+  const worker = await mountWorker({ default: (orca) => start(orca, { run: fakeCli(calls), botsDirs: [] }), deactivate }, { host: host(), events: ['agent.status.changed'], commands: ['refresh'] })
+  await worker.request('dashboard.refresh')
+  const opens = () => calls.filter((args) => args[1] === 'chats').map((args) => args.join(' '))
+
+  calls.length = 0
+  assert.deepEqual(await worker.request('dashboard.open', { kind: 'bot', botId: 'b1' }), { ok: true, opened: 'chat' })
+  // The open Home chat, not the closed one or the task chat.
+  assert.deepEqual(opens(), ['bot chats --bot Docs bot', 'bot chats open chat-home --bot Docs bot --focus'])
+
+  calls.length = 0
+  assert.deepEqual(await worker.request('dashboard.open', { kind: 'item', botId: 'b1', chatId: 'chat-task' }), { ok: true, opened: 'chat' })
+  assert.deepEqual(opens(), ['bot chats open chat-task --bot Docs bot --focus'])
+
+  // Only ids the dashboard listed: an unknown chat, bot, or a bot with no chat opens nothing.
+  calls.length = 0
+  const notListed = (await worker.request('dashboard.open', { kind: 'item', botId: 'b1', chatId: 'chat-elsewhere' })) as { ok: boolean }
+  assert.equal(notListed.ok, false)
+  assert.equal(((await worker.request('dashboard.open', { kind: 'bot', botId: 'nope' })) as { ok: boolean }).ok, false)
+  assert.deepEqual(opens(), [])
+  const noChat = (await worker.request('dashboard.open', { kind: 'bot', botId: 'b2' })) as { ok: boolean; error: string }
+  assert.deepEqual(noChat, { ok: false, error: 'Triage bot has no open chat' })
+  assert.deepEqual(opens(), ['bot chats --bot Triage bot'])
+  // A chat id that reads like a flag is never passed on.
+  calls.length = 0
+  assert.equal(((await worker.request('dashboard.open', { kind: 'bot', botId: 'b3' })) as { ok: boolean }).ok, false)
+  assert.deepEqual(opens(), ['bot chats --bot Broken bot'])
+  assert.deepEqual(worker.refusals, [])
+  await worker.deactivate()
+})
+
+test('a click on an agent focuses its terminal, else opens its workspace', async () => {
+  const h = host()
+  const worker = await mountWorker({ default: (orca) => start(orca, { run: fakeCli([]), botsDirs: [] }), deactivate }, { host: h, events: ['agent.status.changed'], commands: ['refresh'] })
+  await worker.request('dashboard.refresh')
+
+  h.respond('terminal.focus', { focused: true })
+  h.respond('workspace.open', { opened: true })
+  assert.deepEqual(await worker.request('dashboard.open', { kind: 'agent', workspaceId: 'ws-1', terminalId: 't1' }), { ok: true, opened: 'terminal' })
+  assert.deepEqual(h.callsOf('terminal.focus'), [{ terminalId: 't1' }])
+  assert.deepEqual(h.callsOf('workspace.open'), [])
+
+  // A worker with no terminal: its workspace.
+  assert.deepEqual(await worker.request('dashboard.open', { kind: 'agent', workspaceId: 'ws-3', terminalId: null }), { ok: true, opened: 'workspace' })
+  assert.deepEqual(h.callsOf('workspace.open'), [{ workspaceId: 'ws-3' }])
+
+  // A terminal that cannot be focused (closed since the snapshot): its workspace instead.
+  h.respond('terminal.focus', () => {
+    throw hostError('action_failed', 'no such terminal')
+  })
+  assert.deepEqual(await worker.request('dashboard.open', { kind: 'agent', workspaceId: 'ws-1', terminalId: 't1' }), { ok: true, opened: 'workspace' })
+  assert.deepEqual(h.callsOf('workspace.open').at(-1), { workspaceId: 'ws-1' })
+
+  // A workspace or terminal the dashboard did not list opens nothing.
+  const acts = () => h.calls.filter((c) => c.method === 'terminal.focus' || c.method === 'workspace.open').length
+  const before = acts()
+  assert.equal(((await worker.request('dashboard.open', { kind: 'agent', workspaceId: 'ws-2', terminalId: null })) as { ok: boolean }).ok, false)
+  assert.equal(((await worker.request('dashboard.open', { kind: 'agent', workspaceId: 'ws-1', terminalId: 't9' })) as { ok: boolean }).ok, false)
+  assert.equal(acts(), before)
+  assert.deepEqual(worker.refusals, [])
+  await worker.deactivate()
+})
+
+test('pickBotChat prefers the person’s open Home chat, then the newest open chat', () => {
+  assert.equal(pickBotChat([{ id: 'a' }, { id: 'h2', home: true, homeOf: 'someone' }, { id: 'h', home: true, homeOf: 'owner' }]), 'h')
+  assert.equal(pickBotChat([{ id: 'a' }, { id: 'h2', home: true, homeOf: 'someone' }]), 'h2')
+  assert.equal(pickBotChat([{ id: 'h', home: true, closed: true }, { id: 'a' }]), 'a')
+  assert.equal(pickBotChat([{ id: 'h', home: true, closed: true }]), null)
+  assert.equal(pickBotChat([]), null)
+})
+
+test('reads the project an item is about from its links: a PR, a worker’s PR, then a GitHub URL', () => {
+  assert.equal(readProject([{ kind: 'url', ref: 'https://github.com/org/from-url/issues/3' }, { kind: 'pr', ref: 'org/from-pr#4' }]), 'org/from-pr')
+  assert.equal(readProject([{ kind: 'url', ref: 'https://github.com/org/from-url/issues/3' }, { kind: 'dispatch', ref: 'ctx_1', pr: { ref: 'org/worker-pr#9' } }]), 'org/worker-pr')
+  assert.equal(readProject([{ kind: 'url', ref: 'https://example.com/a/b' }, { kind: 'url', ref: 'https://github.com/org/repo.git' }]), 'org/repo')
+  assert.equal(readProject([{ kind: 'pr', ref: 'https://github.com/org/pr-url/pull/2' }]), 'org/pr-url')
+  // Nothing that names a repository: no project.
+  assert.equal(readProject([{ kind: 'dispatch', ref: 'ctx_1', pr: null }, { kind: 'file', ref: '/tmp/x.html' }, { kind: 'url', ref: 'https://example.com' }]), null)
+  assert.equal(readProject(undefined), null)
+  assert.equal(readProject([null, 'x']), null)
 })

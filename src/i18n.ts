@@ -66,7 +66,13 @@ const en = {
   'status.tooltipLine': '{bot}: {count}',
   'command.refreshed.one': 'Agent Dashboard refreshed: {count} bot needs you',
   'command.refreshed.other': 'Agent Dashboard refreshed: {count} bots need you',
-  'command.failed': 'Agent Dashboard: {detail}'
+  'command.failed': 'Agent Dashboard: {detail}',
+  'open.bot': 'Open {bot}’s chat',
+  'open.item': 'Open the chat in {bot} where this was asked',
+  'open.terminal': 'Go to this agent’s terminal',
+  'open.workspace': 'Open the {workspace} workspace',
+  'open.failed': 'Could not open it',
+  'open.dismiss': 'Dismiss'
 } as const
 
 export type MessageKey = keyof typeof en
@@ -130,7 +136,13 @@ const es: Record<MessageKey, string> = {
   'status.tooltipLine': '{bot}: {count}',
   'command.refreshed.one': 'Agent Dashboard actualizado: {count} bot te necesita',
   'command.refreshed.other': 'Agent Dashboard actualizado: {count} bots te necesitan',
-  'command.failed': 'Agent Dashboard: {detail}'
+  'command.failed': 'Agent Dashboard: {detail}',
+  'open.bot': 'Abrir el chat de {bot}',
+  'open.item': 'Abrir el chat de {bot} donde se pidió esto',
+  'open.terminal': 'Ir a la terminal de este agente',
+  'open.workspace': 'Abrir el workspace {workspace}',
+  'open.failed': 'No se pudo abrir',
+  'open.dismiss': 'Cerrar'
 }
 
 export const MESSAGES: Record<Lang, Record<string, string>> = { en, es }
