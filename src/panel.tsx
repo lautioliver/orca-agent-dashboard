@@ -156,13 +156,15 @@ function NeedsCard({ item }: { item: NeedsItemView }) {
       <CardTitle action={item.open} weight="medium">
         {item.label}
       </CardTitle>
-      {item.ask?.map((decision) => (
-        <Stack gap="xs">
+      {item.ask?.map((decision, i) => (
+        <Stack key={`${i}:${decision.prompt}`} gap="xs">
           <Text size="sm">{decision.prompt}</Text>
           {decision.options.length ? (
             <Row gap="xs" wrap>
-              {decision.options.map((option) => (
-                <Badge tone="neutral">{option}</Badge>
+              {decision.options.map((option, j) => (
+                <Badge key={`${j}:${option}`} tone="neutral">
+                  {option}
+                </Badge>
               ))}
             </Row>
           ) : null}
@@ -190,8 +192,10 @@ function BotCardView({ bot }: { bot: BotView }) {
       ) : null}
       {bot.badges.length ? (
         <Row gap="xs" wrap>
-          {bot.badges.map((b) => (
-            <Badge tone={b.tone}>{b.text}</Badge>
+          {bot.badges.map((b, i) => (
+            <Badge key={`${i}:${b.text}`} tone={b.tone}>
+              {b.text}
+            </Badge>
           ))}
         </Row>
       ) : null}
@@ -249,8 +253,8 @@ function Sections({ view, lang }: { view: DashboardView; lang: Lang }) {
               <NeedsCard key={item.key} item={item} />
             ))}
           </Cards>
-          {needs.more.map((line) => (
-            <Text size="xs" muted>
+          {needs.more.map((line, i) => (
+            <Text key={`${i}:${line}`} size="xs" muted>
               {line}
             </Text>
           ))}
@@ -266,8 +270,10 @@ function Sections({ view, lang }: { view: DashboardView; lang: Lang }) {
       {cliError ? (
         <Callout tone="danger" title={cliError.title} icon="error">
           <Stack gap="xs">
-            {cliError.lines.map((line) => (
-              <Text size="sm">{line}</Text>
+            {cliError.lines.map((line, i) => (
+              <Text key={`${i}:${line}`} size="sm">
+                {line}
+              </Text>
             ))}
             {cliError.code ? <Code block>{cliError.code}</Code> : null}
           </Stack>

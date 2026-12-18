@@ -26,7 +26,8 @@ Status: early (`0.1.0`), tested on macOS only. English and Spanish.
   worker running without a terminal (for example a bot's worker) get one row each.
 - **One card per busy bot** with badges for *needs you*, *in progress* and *waiting*.
 - **Folds at the end** for bots with nothing open and finished agents.
-- **Filter** by title, bot, agent or workspace (case and accents ignored).
+- **Filter** by title, bot, agent or workspace (case and accents ignored). It searches every
+  needs-you item the CLI returned, not only the 5 shown per bot.
 - **Status bar item**: "N bots need you", or "Bots: all clear".
 - **Bot photos** (tab only): a bot whose photo you uploaded in Orca shows it on its cards.
 

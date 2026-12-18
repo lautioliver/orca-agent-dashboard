@@ -90,8 +90,8 @@ route, and custom editors open files:
   `ORCA_USER_DATA_PATH/bots` and `~/.orca/bots`, matches each `bot.json` to a bot by `id`, and puts
   only a short key per photo in the snapshot (avatar id, revision, file size and date). The tab
   asks for each photo once per key with `dashboard.avatar`, shrinks it to 64 px with a canvas and
-  keeps it in memory, so a refresh never resends it. Files over 2 MB or not starting like a PNG are
-  skipped.
+  keeps it in memory, so a refresh never resends it. Files over 2 MB (checked when the photo is found and
+  again on the bytes read, in case the file grew) or not starting like a PNG are skipped.
 
 ## Screenshots and light theme
 

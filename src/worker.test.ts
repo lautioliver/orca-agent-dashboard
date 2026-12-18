@@ -1,6 +1,6 @@
 // Runs the worker over a mock host with a fake orca CLI: no real CLI or bot is touched.
 import { assert, hostError, mockHost, mountWorker, test } from 'orca/testing'
-import { CliNotFound, deactivate, pickBotChat, readProject, readQuestion, resolveCli, start } from './worker'
+import { CliNotFound, deactivate, needsShell, pickBotChat, readProject, readQuestion, resolveCli, start } from './worker'
 import type { Snapshot } from './protocol'
 
 const items: Record<string, unknown> = {
@@ -244,4 +244,59 @@ test('reads the project an item is about from its links: a PR, a worker’s PR, 
   assert.equal(readProject([{ kind: 'dispatch', ref: 'ctx_1', pr: null }, { kind: 'file', ref: '/tmp/x.html' }, { kind: 'url', ref: 'https://example.com' }]), null)
   assert.equal(readProject(undefined), null)
   assert.equal(readProject([null, 'x']), null)
+})
+
+test('a refresh asked mid-build gets a build that read the CLI after it was asked', async () => {
+  let builds = 0
+  let release: () => void = () => {}
+  let title = 'Old title'
+  const run = async (_cli: string, args: string[]) => {
+    if (args.join(' ') === 'bot list') return { bots: [{ id: 'b1', name: 'Docs bot' }] }
+    if (args[0] === 'bot' && args[1] === 'item') {
+      builds += 1
+      const seen = title
+      // The first build has read the items and stops here until the test lets it go.
+      if (builds === 1) await new Promise<void>((resolve) => (release = resolve))
+      return { items: [{ number: 1, title: seen, status: 'needs_you' }], counts: { needs_you: 1 } }
+    }
+    throw new Error('unexpected ' + args.join(' '))
+  }
+  const worker = await mountWorker({ default: (orca) => start(orca, { run, botsDirs: [] }), deactivate }, { host: host(), events: ['agent.status.changed'], commands: ['refresh'] })
+  const first = worker.request('dashboard.refresh') as Promise<Snapshot>
+  while (builds === 0) await new Promise((resolve) => setTimeout(resolve, 1))
+  // The item changed after the first build read it: a request made now must see the change.
+  title = 'New title'
+  const second = worker.request('dashboard.refresh') as Promise<Snapshot>
+  const third = worker.request('dashboard.refresh') as Promise<Snapshot>
+  release()
+  const [, b, c] = await Promise.all([first, second, third])
+  assert.equal(b.bots?.[0].needsYou[0].title, 'New title')
+  assert.equal(c.bots?.[0].needsYou[0].title, 'New title')
+  assert.equal(builds, 2, 'requests during one build share one more build')
+  await worker.deactivate()
+})
+
+test('runs a .cmd CLI through a shell on Windows, whatever its case', () => {
+  assert.equal(needsShell('C:\\Orca\\bin\\orca.cmd', 'win32'), true)
+  assert.equal(needsShell('C:\\Orca\\bin\\ORCA.CMD', 'win32'), true)
+  assert.equal(needsShell('C:\\Orca\\bin\\orca.exe', 'win32'), false)
+  assert.equal(needsShell('/opt/orca.cmd', 'darwin'), false)
+})
+
+test('does not send a photo that grew past the limit after it was found', async () => {
+  const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const { MAX_AVATAR_BYTES, readAvatar } = await import('./avatars')
+  const root = mkdtempSync(join(tmpdir(), 'agent-dashboard-avatar-'))
+  const path = join(root, 'avatar.png')
+  const header = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+  try {
+    writeFileSync(path, Buffer.concat([header, Buffer.from('small')]))
+    assert.match((await readAvatar({ path, key: 'k' })) ?? '', /^data:image\/png;base64,/)
+    writeFileSync(path, Buffer.concat([header, Buffer.alloc(MAX_AVATAR_BYTES)]))
+    assert.equal(await readAvatar({ path, key: 'k' }), null)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })

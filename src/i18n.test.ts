@@ -28,6 +28,9 @@ test('picks Spanish only for Spanish locales, and the setting wins', () => {
   assert.equal(pickLang('auto', 'fr'), 'en')
   assert.equal(pickLang('auto', null, undefined), 'en')
   assert.equal(pickLang('auto', null, 'es-ES'), 'es')
+  // Locales come in priority order: the first one given decides, a later Spanish one does not.
+  assert.equal(pickLang('auto', 'en-US', 'es-AR'), 'en')
+  assert.equal(pickLang('auto', '', 'es-AR'), 'es')
   assert.equal(pickLang('en', 'es'), 'en')
   assert.equal(pickLang('es', 'en'), 'es')
 })
