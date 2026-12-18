@@ -1,6 +1,7 @@
 {
   "name": "orca-agent-dashboard",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "typecheck": "tsc -p ."

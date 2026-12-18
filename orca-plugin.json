@@ -4,6 +4,7 @@
   "name": "Agent Dashboard",
   "version": "0.1.0",
   "description": "Every Orca bot (items that need you, in progress, waiting) and every live agent with its state and workspace, in a sidebar panel or a tab.",
+  "license": "MIT",
   "engines": {
     "orca": ">=1.4.259"
   },
