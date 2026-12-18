@@ -74,6 +74,12 @@ with a handful of bots. `agent.status.changed` triggers a rebuild after a 1.5 s 
   snapshot no longer names are dropped. The 30 s clock and the worker subscriptions end on
   `pagehide`.
 - **Relative times** reuse one `Intl.RelativeTimeFormat` per language.
+- **A failed click's message stays** across new snapshots (and polls) until the next click, which
+  replaces it or clears it when it works, or until the person dismisses it.
+- **Tab tests** run the page in happy-dom 21 with `@types/node` 24. happy-dom's typings name
+  `UnderlyingDefaultSource` from `node:stream/web`, which `@types/node` only exports from 25 on, so
+  `src/types/stream-web.d.ts` adds it there as the DOM lib's type of the same name. Library types
+  are still checked (no `skipLibCheck`).
 
 ## Languages
 
@@ -140,4 +146,9 @@ made-up data in `src/fixtures/snapshot.ts`.
 - Los paneles no tienen tooltips en badges ni pueden hacer scroll: el panel escribe el
   `owner/repo` completo junto al proyecto, y el primer clic en un total marca su sección en vez de
   ir hasta ella.
+- El aviso de un clic que no pudo abrir algo queda, aunque lleguen snapshots nuevos, hasta el
+  próximo clic o hasta que la persona lo cierre.
+- Los tests de la pestaña usan happy-dom 21 con `@types/node` 24; `src/types/stream-web.d.ts`
+  agrega el tipo `UnderlyingDefaultSource` que happy-dom pide y `@types/node` 24 no exporta, sin
+  `skipLibCheck`.
 - Más de 100 items por bot o más de 25 workspaces quedan sin leer, y el dashboard lo avisa.

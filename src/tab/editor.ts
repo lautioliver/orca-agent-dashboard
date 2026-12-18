@@ -130,8 +130,8 @@ const ICONS = {
 
 let snapshot: Snapshot | null = null
 let failure: string | null = null
-/** Why the last click could not open what it named; cleared by the next click that works and by
- * a new snapshot. */
+/** Why the last click could not open what it named. It stays, across new snapshots, until the
+ * next click (which replaces it, or clears it when that one works) or Dismiss. */
 let openFailure: string | null = null
 let busy = false
 let language: unknown = 'auto'
@@ -518,8 +518,6 @@ function render(): void {
 function receive(next: Snapshot): void {
   // The worker's clock can be a few ms ahead of this page's.
   snapshot = { ...next, generatedAt: Math.min(next.generatedAt, Date.now()) }
-  // A new snapshot names what is there now: an old failed click no longer applies.
-  openFailure = null
   // Photos the snapshot no longer names are not kept.
   const keys = new Set((next.bots ?? []).map((b) => b.avatar).filter((key): key is string => Boolean(key)))
   for (const key of Array.from(photos.keys())) if (!keys.has(key)) photos.delete(key)

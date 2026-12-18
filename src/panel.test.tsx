@@ -474,14 +474,19 @@ test('says it is updating while a refresh runs over a snapshot already shown', a
   }
 })
 
-test('a new snapshot clears a failed click’s message', async () => {
-  const host = mockHost({ requests: { 'dashboard.get': () => populated, 'dashboard.open': () => ({ ok: false, error: 'Triage bot has no open chat' }) } })
+test('a failed click’s message stays across new snapshots until the next click', async () => {
+  let answer: { ok: true; opened: 'chat' } | { ok: false; error: string } = { ok: false, error: 'Triage bot has no open chat' }
+  const host = mockHost({ requests: { 'dashboard.get': () => populated, 'dashboard.open': () => answer } })
   const view = await mount(panel, { host })
   try {
     await view.press({ type: 'Link', text: 'Triage bot' })
     assert.ok(shows(view, 'Could not open it'))
     await view.post('dashboard.updated', populated)
-    assert.ok(!shows(view, 'Could not open it'))
+    assert.ok(shows(view, 'Could not open it'), 'a snapshot does not clear it')
+    assert.ok(shows(view, 'Triage bot has no open chat'))
+    answer = { ok: true, opened: 'chat' }
+    await view.press({ type: 'Link', text: 'Docs bot' })
+    assert.ok(!shows(view, 'Could not open it'), 'the next click does')
   } finally {
     await view.unmount()
   }

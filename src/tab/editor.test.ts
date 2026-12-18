@@ -170,7 +170,7 @@ test('says when a cap left workspaces or items unread', async () => {
   assert.ok(same($('.limits'), null), 'no note without a cap')
 })
 
-test('says it is updating while a refresh runs, and a new snapshot clears a failed click', async () => {
+test('says it is updating while a refresh runs; a failed click’s message stays until the next click', async () => {
   answer = async (name) => (name === 'dashboard.open' ? { ok: false, error: 'Triage bot has no open chat' } : name === 'dashboard.avatar' ? { dataUrl: null } : populated)
   ;($$('[data-key="bot:bot-2"]')[0] as HTMLElement).click()
   await settle()
@@ -185,7 +185,14 @@ test('says it is updating while a refresh runs, and a new snapshot clears a fail
   await settle()
   assert.ok(!$('header')!.textContent?.includes('Updating…'))
   assert.ok($('header')!.textContent?.includes('Updated'))
-  assert.ok(!text().includes('Could not open it'), 'the new snapshot cleared it')
+  assert.ok(text().includes('Could not open it'), 'the new snapshot did not clear it')
+  await post(populated)
+  assert.ok(text().includes('Triage bot has no open chat'), 'nor did a posted one')
+  // The next click does.
+  answer = async (name) => (name === 'dashboard.open' ? { ok: true, opened: 'chat' } : name === 'dashboard.avatar' ? { dataUrl: null } : populated)
+  ;($$('[data-key="bot:bot-1"]')[0] as HTMLElement).click()
+  await settle()
+  assert.ok(!text().includes('Could not open it'), 'the next click cleared it')
 })
 
 test('a photo fills its card without drawing the page again, and photos no longer listed are dropped', async () => {

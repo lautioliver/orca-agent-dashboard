@@ -38,8 +38,7 @@ Status: early (`0.1.0`), tested on macOS only. English and Spanish.
 - **Notes when something was left out**: agents are read from the 25 most recently active
   workspaces with terminals, and at most 100 needs-you items per bot; past either cap a short note
   says so.
-- **Updating**: while a refresh runs, the time under the title reads *Updating…*. A new snapshot
-  also clears a message about a click that could not open anything.
+- **Updating**: while a refresh runs, the time under the title reads *Updating…*.
 - **Status bar item**: "N bots need you", or "Bots: all clear".
 - **Bot photos** (tab only): a bot whose photo you uploaded in Orca shows it on its cards.
 
@@ -56,6 +55,7 @@ the button (Enter or Space), with what it does as its tooltip.
 
 A click only opens a bot, chat, workspace or terminal from the last snapshot; when something can
 no longer be opened (an item answered meanwhile, a bot with no open chat), the dashboard says so.
+That message stays, even as new snapshots arrive, until the next click or until you dismiss it.
 
 It refreshes when any agent changes status, every `refreshSeconds` (default 60), and from the
 refresh button or the *Agent Dashboard: Refresh* command.
@@ -144,7 +144,7 @@ More background in [docs/design-notes.md](docs/design-notes.md).
 ## Develop
 
 ```sh
-npm install                 # typescript and @types/node for the typecheck, happy-dom for the tab's tests
+npm install                 # typescript and @types/node 24 for the typecheck, happy-dom for the tab's tests
 orca plugin types .
 npm run typecheck
 orca plugin test .          # panel, tab and worker tests, with a fake CLI, a mock host and a fake DOM
@@ -178,7 +178,8 @@ agente, su terminal (o su workspace si no tiene). Los totales de arriba son boto
 clic va a su sección, el segundo muestra solo esa sección y el tercero vuelve a mostrar todo. El
 filtro también busca en la pregunta del bot y sus opciones, en el estado del agente (`bloqueado`,
 `blocked`) y en su tipo (`claude`). Una nota avisa cuando quedaron workspaces (más de 25) o items
-(más de 100 por bot) sin leer, y mientras actualiza dice *Actualizando…*. Depende del JSON del CLI de `orca`, la ruta del CLI solo se probó en macOS, la
+(más de 100 por bot) sin leer, y mientras actualiza dice *Actualizando…*. Si un clic no pudo abrir
+algo, el aviso queda hasta el próximo clic o hasta cerrarlo, aunque lleguen datos nuevos. Depende del JSON del CLI de `orca`, la ruta del CLI solo se probó en macOS, la
 pestaña crea un archivo `.agentdash` en el workspace y las fotos de los bots solo se ven en la
 pestaña.
 

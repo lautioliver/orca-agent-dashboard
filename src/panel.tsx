@@ -80,7 +80,8 @@ async function load(name: 'dashboard.get' | 'dashboard.refresh'): Promise<void> 
 
 const refresh = () => load('dashboard.refresh')
 
-/** Why the last click could not open what it named; cleared by the next click that works. */
+/** Why the last click could not open what it named. It stays, across new snapshots, until the
+ * next click (which replaces it, or clears it when that one works) or Dismiss. */
 const openError = atom<string | null>(null)
 
 /** A click on a card's title: the worker opens the chat, terminal or workspace. */
@@ -106,8 +107,6 @@ function CardTitle({ action, weight, children }: { action: OpenAction | null; we
  * "in 0 s", so the time is capped to now. */
 function receive(next: Snapshot): void {
   set(clock, Date.now())
-  // A new snapshot names what is there now: an old failed click no longer applies.
-  set(openError, null)
   set(snapshot, { ...next, generatedAt: Math.min(next.generatedAt, Date.now()) })
 }
 
