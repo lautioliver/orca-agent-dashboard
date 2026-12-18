@@ -8,12 +8,11 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import type { AgentRow, BotCard, CliError, ItemQuestion, OpenResult, OpenTarget, Snapshot } from './protocol'
+import { MAX_WORKSPACES, NEEDS_PAGE, type AgentRow, type BotCard, type CliError, type ItemQuestion, type OpenResult, type OpenTarget, type Snapshot } from './protocol'
 import { botsDirs, findAvatars, readAvatar, type AvatarFile } from './avatars'
 import { pickLang, translator, type Lang } from './i18n'
 
 const STATUS_ITEM = 'needs-you'
-const MAX_WORKSPACES = 25
 const CLI_TIMEOUT_MS = 20_000
 const BOT_CONCURRENCY = 4
 
@@ -152,9 +151,9 @@ export async function readBots(cli: string, run: CliRunner = runCli): Promise<Bo
       error: null
     }
     try {
-      // --status needs_you lists every item that waits on the person (100 is the CLI's page max);
-      // `counts` covers all statuses, so one call gives the three numbers.
-      const res = (await run(cli, ['bot', 'item', 'list', '--bot', bot.name, '--status', 'needs_you', '--limit', '100'])) as {
+      // --status needs_you lists the items that wait on the person, up to the CLI's page max (past
+      // it the dashboard says so); `counts` covers all statuses, so one call gives the three numbers.
+      const res = (await run(cli, ['bot', 'item', 'list', '--bot', bot.name, '--status', 'needs_you', '--limit', String(NEEDS_PAGE)])) as {
         items?: RawItem[]
         counts?: Record<string, number>
       }
@@ -181,16 +180,16 @@ export async function readBots(cli: string, run: CliRunner = runCli): Promise<Bo
   })
 }
 
-export async function readAgents(orca: OrcaWorkerApi): Promise<{ agents: AgentRow[]; scanned: number; failed: Snapshot['agentsFailed'] }> {
+export async function readAgents(orca: OrcaWorkerApi): Promise<{ agents: AgentRow[]; scanned: number; skipped: number; failed: Snapshot['agentsFailed'] }> {
   const { workspaces } = await orca.host.call('workspace.list', { includeStatus: true })
   // A workspace that Orca marks working (or waiting for a permission) with no terminal open is
   // an agent Orca runs outside a terminal, such as a bot's worker: agents.list does not report
   // those, so they get one row from the workspace's own status.
   const headless = workspaces.filter((w) => (w.status?.terminalCount ?? 0) === 0 && (w.status?.state === 'working' || w.status?.state === 'permission'))
-  const live = workspaces
+  const withTerminals = workspaces
     .filter((w) => (w.status?.terminalCount ?? 0) > 0)
     .sort((a, b) => (b.status?.lastActivityAt ?? 0) - (a.status?.lastActivityAt ?? 0))
-    .slice(0, MAX_WORKSPACES)
+  const live = withTerminals.slice(0, MAX_WORKSPACES)
   const failures: string[] = []
   const rows: AgentRow[] = []
   await mapLimit(live, 6, async (w) => {
@@ -236,6 +235,7 @@ export async function readAgents(orca: OrcaWorkerApi): Promise<{ agents: AgentRo
   return {
     agents: rows,
     scanned: live.length,
+    skipped: withTerminals.length - live.length,
     failed: failures.length ? { count: failures.length, detail: failures.slice(0, 3).join('; ') } : null
   }
 }
@@ -290,8 +290,9 @@ export async function openTarget(orca: OrcaWorkerApi, target: OpenTarget, snapsh
   }
 }
 
-/** Timers of the running worker, cleared by `deactivate`. */
-const timers = new Set<() => void>()
+/** Stops the running worker's timers. start() replaces it, so a second start never leaves the
+ * first one's poll or debounce running; `deactivate` calls it. */
+let stopRunning: (() => void) | null = null
 
 export default function activate(orca: OrcaWorkerApi): void {
   start(orca)
@@ -302,39 +303,51 @@ export function start(
   orca: OrcaWorkerApi,
   deps: { run?: CliRunner; resourcesPath?: string; systemLocale?: string; botsDirs?: string[] } = {}
 ): void {
+  stopRunning?.()
   const run = deps.run ?? runCli
   const resourcesPath = deps.resourcesPath ?? (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath
   let last: Snapshot | null = null
   let building: Promise<Snapshot> | null = null
-  let again = false
+  let queued: Promise<Snapshot> | null = null
   let debounce: ReturnType<typeof setTimeout> | null = null
   let poll: ReturnType<typeof setInterval> | null = null
+  let stopped = false
   /** Bot id → uploaded photo, from the last build. */
   let avatars = new Map<string, AvatarFile>()
 
-  async function build(): Promise<Snapshot> {
+  const stop = () => {
+    stopped = true
+    if (debounce) clearTimeout(debounce)
+    if (poll) clearInterval(poll)
+    debounce = poll = null
+    if (stopRunning === stop) stopRunning = null
+  }
+  stopRunning = stop
+
+  async function build(): Promise<{ snapshot: Snapshot; avatars: Map<string, AvatarFile> }> {
     const settingPath = await orca.settings.get('orcaCliPath').catch(() => undefined)
     const cli = resolveCli(settingPath, resourcesPath)
-    const [bots, agents] = await Promise.all([
+    const [bots, agents, found] = await Promise.all([
       readBots(cli.path, run).then(
         (value) => ({ value, error: null as CliError | null }),
         (error: unknown) => ({ value: null, error: cliError(error) })
       ),
-      readAgents(orca).catch((error: Error) => ({ agents: [], scanned: 0, failed: { count: 0, detail: error.message } })),
-      findAvatars(deps.botsDirs ?? botsDirs())
-        .then((found) => (avatars = found))
-        .catch(() => undefined)
+      readAgents(orca).catch((error: Error) => ({ agents: [], scanned: 0, skipped: 0, failed: { count: 0, detail: error.message } })),
+      // A failed look keeps the photos already found.
+      findAvatars(deps.botsDirs ?? botsDirs()).catch(() => avatars)
     ])
-    for (const bot of bots.value ?? []) bot.avatar = avatars.get(bot.id)?.key ?? null
-    return {
+    for (const bot of bots.value ?? []) bot.avatar = found.get(bot.id)?.key ?? null
+    const snapshot: Snapshot = {
       generatedAt: Date.now(),
       bots: bots.value,
       botsError: bots.error,
       cli,
       agents: agents.agents,
       agentsFailed: agents.failed,
-      workspacesScanned: agents.scanned
+      workspacesScanned: agents.scanned,
+      workspacesSkipped: agents.skipped
     }
+    return { snapshot, avatars: found }
   }
 
   /** The language for the status bar and command: the setting, else the last panel's, else the system's. */
@@ -363,39 +376,46 @@ export function start(
       .catch((error: Error) => orca.log(`statusBar.update failed: ${error.message}`))
   }
 
-  /** Rebuilds once at a time; a request that lands mid-build runs one more build after it. */
-  function refresh(): Promise<Snapshot> {
-    if (building) {
-      again = true
-      return building
-    }
-    building = (async () => {
+  /** One build, then the snapshot goes to every open panel and the status bar. */
+  function buildOnce(): Promise<Snapshot> {
+    let current: Promise<Snapshot> | null = null
+    current = (async () => {
       try {
-        let snapshot: Snapshot
-        do {
-          again = false
-          snapshot = await build()
-        } while (again)
-        last = snapshot
-        orca.panels.post('dashboard.updated', snapshot)
-        await updateStatusBar(snapshot)
-        return snapshot
+        const built = await build()
+        avatars = built.avatars
+        last = built.snapshot
+        orca.panels.post('dashboard.updated', built.snapshot)
+        await updateStatusBar(built.snapshot)
+        return built.snapshot
       } finally {
-        building = null
+        if (building === current) building = null
       }
     })()
-    return building
+    building = current
+    return current
   }
 
-  const stopDebounce = () => debounce && clearTimeout(debounce)
-  const stopPoll = () => poll && clearInterval(poll)
+  /** Rebuilds once at a time. A request that lands mid-build gets the next build, which starts
+   * when this one ends, so it sees what changed after it asked; every request made during one
+   * build shares that next build. The caller that started a build gets that build, not two. */
+  function refresh(): Promise<Snapshot> {
+    if (queued) return queued
+    if (!building) return buildOnce()
+    const next: Promise<Snapshot> = building
+      .catch(() => undefined)
+      .then(() => {
+        if (queued === next) queued = null
+        return buildOnce()
+      })
+    queued = next
+    return next
+  }
 
   function refreshSoon(): void {
+    if (stopped) return
     if (debounce) clearTimeout(debounce)
-    timers.add(stopDebounce)
     debounce = setTimeout(() => {
       debounce = null
-      timers.delete(stopDebounce)
       void refresh().catch((error: Error) => orca.log(`refresh failed: ${error.message}`))
     }, 1500)
   }
@@ -404,10 +424,10 @@ export function start(
     if (poll) clearInterval(poll)
     poll = null
     const seconds = Number(await orca.settings.get('refreshSeconds').catch(() => 60))
-    if (Number.isFinite(seconds) && seconds > 0) {
-      poll = setInterval(refreshSoon, Math.max(15, seconds) * 1000)
-      timers.add(stopPoll)
-    }
+    // The setting may have changed or the worker stopped while it was read.
+    if (poll) clearInterval(poll)
+    poll = null
+    if (!stopped && Number.isFinite(seconds) && seconds > 0) poll = setInterval(refreshSoon, Math.max(15, seconds) * 1000)
   }
 
   const notePanel = (input: { locale?: string } | undefined) => {
@@ -450,6 +470,5 @@ export function start(
 }
 
 export function deactivate(): void {
-  for (const stop of timers) stop()
-  timers.clear()
+  stopRunning?.()
 }

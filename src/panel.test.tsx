@@ -6,6 +6,12 @@ import { calm, cliMissing, empty, populated } from './fixtures/snapshot'
 /** Text drawn anywhere: children, or a Card/ListItem title prop. */
 const shows = (view: { tree(): unknown }, text: string) => JSON.stringify(view.tree()).includes(JSON.stringify(text))
 
+/** The counters at the top: the buttons in their toolbar. */
+const counters = (view: Awaited<ReturnType<typeof mount>>) => {
+  const bar = view.find({ type: 'Toolbar' })
+  return bar ? view.findAll({ type: 'Button' }).filter((b) => b.path.startsWith(bar.path)) : []
+}
+
 test('puts what needs the person first, then the live agents, then each busy bot with its counts', async () => {
   const host = mockHost({ requests: { 'dashboard.get': () => populated, 'dashboard.refresh': () => populated } })
   const view = await mount(panel, { host })
@@ -39,8 +45,8 @@ test('lists blocked agents before working ones', async () => {
 test('says plainly when nothing needs the person and no agent is working', async () => {
   const view = await mount(panel, { host: mockHost({ requests: { 'dashboard.get': () => calm } }) })
   assert.ok(shows(view, 'Nothing needs you'))
-  const needsChip = view.findAll({ type: 'Box' }).find((box) => box.props.radius === 'full' && box.text === '0 Need you')
-  assert.equal(needsChip?.props.background, 'card', 'a zero chip is not amber')
+  const needsChip = counters(view).find((chip) => chip.text === '0 Need you')
+  assert.equal(needsChip?.props.tone, 'neutral', 'a zero chip is not amber')
   assert.ok(shows(view, 'None working right now.'))
   await view.unmount()
 })
@@ -161,15 +167,14 @@ test('shows a bot’s worker that runs without a terminal, named after its works
 
 test('counts what needs the person, what is in progress, the bots and the finished agents at the top', async () => {
   const view = await mount(panel, { host: mockHost({ requests: { 'dashboard.get': () => populated } }) })
-  const chips = view.findAll({ type: 'Box' }).filter((box) => box.props.radius === 'full')
   // 2 items need the person, 1 + 3 are in progress, 3 bots, 1 finished agent.
   assert.deepEqual(
-    chips.map((chip) => [chip.text, chip.props.background]),
+    counters(view).map((chip) => [chip.text, chip.props.tone]),
     [
       ['2 Need you', 'warning'],
       ['4 In progress', 'success'],
-      ['3 Bots', 'card'],
-      ['1 Finished', 'card']
+      ['3 Bots', 'neutral'],
+      ['1 Finished', 'neutral']
     ]
   )
   await view.unmount()
@@ -191,17 +196,17 @@ test('the filter only narrows what is listed, and says when nothing matches', as
   const view = await mount(panel, { host: mockHost({ requests: { 'dashboard.get': () => populated } }) })
   assert.equal(view.find({ type: 'Input' }), null, 'closed at first')
   await view.press({ label: 'Filter' })
-  await view.type({ label: 'Filter by name, bot or workspace' }, 'TRIAGE')
+  await view.type({ label: 'Filter by name, bot, workspace, question or state' }, 'TRIAGE')
   assert.ok(shows(view, 'Triage bot'), 'Triage bot')
   assert.ok(!shows(view, 'Docs bot'), 'not Docs bot')
   assert.ok(!shows(view, '#7 Approve the release notes draft'), 'not its items')
   assert.ok(!shows(view, 'Fix the login redirect'), 'no agent')
-  const chips = view.findAll({ type: 'Box' }).filter((box) => box.props.radius === 'full').map((chip) => chip.text)
+  const chips = counters(view).map((chip) => chip.text)
   assert.deepEqual(chips, ['2 Need you', '4 In progress', '3 Bots', '1 Finished'], 'chips keep the totals')
-  await view.type({ label: 'Filter by name, bot or workspace' }, 'weekly', { replace: true })
+  await view.type({ label: 'Filter by name, bot, workspace, question or state' }, 'weekly', { replace: true })
   assert.ok(shows(view, 'Weekly report'), 'matches the workspace')
   assert.ok(!shows(view, 'Triage bot'))
-  await view.type({ label: 'Filter by name, bot or workspace' }, 'nothing like this', { replace: true })
+  await view.type({ label: 'Filter by name, bot, workspace, question or state' }, 'nothing like this', { replace: true })
   assert.ok(shows(view, 'Nothing matches “nothing like this”.'))
   // Closing the filter shows everything again.
   await view.press({ label: 'Filter' })
@@ -215,7 +220,7 @@ test('a needs-you card shows the question the bot asks and its options, and stay
   const cards = view.findAll({ type: 'Box' }).filter((box) => box.props.background === 'warning' && box.props.radius === 'md')
   const asking = cards.find((card) => card.text.includes('#7 Approve the release notes draft'))
   assert.ok(asking, 'card #7')
-  assert.equal(asking.text, 'handbook #7 Approve the release notes draft Publish it with the known issues section, or wait for QA? Publish now Wait for QA Docs bot · 2 min. ago')
+  assert.equal(asking.text, 'handbook example-org/handbook #7 Approve the release notes draft Publish it with the known issues section, or wait for QA? Publish now Wait for QA Docs bot · 2 min. ago')
   const quiet = cards.find((card) => card.text.includes('#5 Pick a name'))
   assert.ok(quiet, 'card #5')
   assert.equal(quiet.text, 'Docs bot #5 Pick a name for the new guide, the one that explains how to set up a bot from scratch 25 min. ago')
@@ -309,7 +314,7 @@ test('each needs-you card leads with its project, or the bot when no link names 
   const filtered = await mount(panel, { host: mockHost({ requests: { 'dashboard.get': () => populated } }) })
   try {
     await filtered.press({ label: 'Filter' })
-    await filtered.type({ label: 'Filter by name, bot or workspace' }, 'example-org/hand')
+    await filtered.type({ label: 'Filter by name, bot, workspace, question or state' }, 'example-org/hand')
     assert.ok(shows(filtered, '#7 Approve the release notes draft'))
     assert.ok(!shows(filtered, '#5 Pick a name for the new guide, the one that explains how to set up a bot from scratch'))
   } finally {
@@ -340,4 +345,149 @@ test('gives every drawn list entry a key', async () => {
   await check(many, ['Publish it with the known issues section, or wait for QA?', 'Publish now', 'Wait for QA', 'Docs bot: 3 more', '8 need you', '3 in progress'])
   // The lines that say how to fix a missing CLI.
   await check(cliMissing, ['Set its full path in Settings → Plugins → Agent Dashboard → orca CLI path.'])
+})
+
+test('a counter goes to its section, a second press shows only that section, and a third shows everything', async () => {
+  const view = await mount(panel, { host: mockHost({ requests: { 'dashboard.get': () => populated } }) })
+  try {
+    const counter = (text: string) => counters(view).find((c) => c.text === text)!
+    // The marked section's box: finders return the innermost Box, so read the drawn tree.
+    const marked = () => JSON.stringify(view.tree()).split('"border":"accent"').slice(1).map((after) => after.slice(0, 200))
+    assert.equal(counter('2 Need you').props.tooltip, 'Go to Need you')
+    // First press: the section is marked, nothing is hidden.
+    await view.press(counter('2 Need you'))
+    assert.equal(marked().length, 1)
+    assert.ok(marked()[0].includes('"Needs you"'), 'the needs-you section is marked')
+    assert.ok(shows(view, 'Live agents · 3'), 'agents still shown')
+    assert.equal(counter('2 Need you').props.tooltip, 'Show only Need you')
+    // Second press on the same counter: only that section, said in words and by the solid button.
+    await view.press(counter('2 Need you'))
+    assert.ok(shows(view, 'Showing only: Need you'))
+    assert.equal(counter('2 Need you').props.variant, 'solid')
+    assert.equal(counter('2 Need you').props.tooltip, 'Show everything')
+    assert.ok(shows(view, '#7 Approve the release notes draft'))
+    assert.ok(!shows(view, 'Live agents · 3'), 'no agents')
+    assert.ok(!shows(view, 'Bots · 3'), 'no bots')
+    // Another counter while narrowed: narrows to its own section.
+    await view.press(counter('1 Finished'))
+    assert.ok(shows(view, 'Showing only: Finished'))
+    assert.ok(shows(view, 'Draft the release notes'), 'the finished fold is open')
+    assert.ok(!shows(view, '#7 Approve the release notes draft'))
+    // The same counter again shows everything.
+    await view.press(counter('1 Finished'))
+    assert.ok(!shows(view, 'Showing only: Finished'))
+    assert.ok(shows(view, 'Live agents · 3') && shows(view, '#7 Approve the release notes draft'))
+    assert.equal(marked().length, 0, 'nothing marked once cleared')
+    assert.deepEqual(view.errors, [])
+    assert.deepEqual(view.warnings, [])
+  } finally {
+    await view.unmount()
+  }
+})
+
+test('In progress shows only the bots with something in progress, and "Show everything" clears it', async () => {
+  const view = await mount(panel, { host: mockHost({ requests: { 'dashboard.get': () => populated } }) })
+  try {
+    const counter = () => counters(view).find((c) => c.text === '4 In progress')!
+    await view.press(counter())
+    await view.press(counter())
+    assert.ok(shows(view, 'Showing only: In progress'))
+    assert.ok(shows(view, 'Docs bot') && shows(view, 'Triage bot'))
+    assert.ok(!shows(view, 'Weekend bot') && !shows(view, 'Nothing open · 1'), 'no idle bots')
+    assert.ok(shows(view, 'Bots · 2'))
+    await view.press({ type: 'Button', text: 'Show everything' })
+    assert.ok(!shows(view, 'Showing only: In progress'))
+    assert.ok(shows(view, 'Nothing open · 1') && shows(view, 'Live agents · 3'))
+  } finally {
+    await view.unmount()
+  }
+})
+
+test('the filter also finds a question, one of its options, an agent’s state and its kind', async () => {
+  const view = await mount(panel, { host: mockHost({ requests: { 'dashboard.get': () => populated } }) })
+  try {
+    await view.press({ label: 'Filter' })
+    const field = { label: 'Filter by name, bot, workspace, question or state' }
+    await view.type(field, 'known issues')
+    assert.ok(shows(view, '#7 Approve the release notes draft'), 'by the question')
+    assert.ok(!shows(view, '#5 Pick a name for the new guide, the one that explains how to set up a bot from scratch'))
+    await view.type(field, 'wait for qa', { replace: true })
+    assert.ok(shows(view, '#7 Approve the release notes draft'), 'by an option')
+    await view.type(field, 'blocked', { replace: true })
+    assert.ok(shows(view, 'Fix the login redirect'), 'by the state')
+    assert.ok(!shows(view, 'docs-site'), 'not a working agent')
+    // A task names the agent on its card: its kind (claude) is still searched.
+    await view.type(field, 'claude', { replace: true })
+    assert.ok(shows(view, 'Fix the login redirect'), 'by the agent kind')
+    assert.ok(!shows(view, 'codex'), 'not another kind')
+  } finally {
+    await view.unmount()
+  }
+})
+
+test('says when a cap left workspaces or items unread', async () => {
+  const capped = {
+    ...populated,
+    workspacesSkipped: 3,
+    bots: [{ ...populated.bots![0], counts: { needsYou: 120, inProgress: 0, waiting: 0 } }, ...populated.bots!.slice(1)]
+  }
+  const view = await mount(panel, { host: mockHost({ requests: { 'dashboard.get': () => capped } }) })
+  try {
+    assert.ok(shows(view, 'Agents are read from the 25 most recently active workspaces: 3 more were not read.'))
+    assert.ok(shows(view, 'Docs bot: only the first 100 items that need you are read; the filter does not see the rest.'))
+  } finally {
+    await view.unmount()
+  }
+  const plain = await mount(panel, { host: mockHost({ requests: { 'dashboard.get': () => populated } }) })
+  try {
+    assert.ok(!JSON.stringify(plain.tree()).includes('not read'), 'no note without a cap')
+    assert.ok(!JSON.stringify(plain.tree()).includes('the first 100'), 'no note without a cap')
+  } finally {
+    await plain.unmount()
+  }
+})
+
+test('says it is updating while a refresh runs over a snapshot already shown', async () => {
+  let finish: () => void = () => {}
+  const host = mockHost({
+    requests: {
+      'dashboard.get': () => populated,
+      'dashboard.refresh': () => new Promise((resolve) => (finish = () => resolve(populated)))
+    }
+  })
+  const view = await mount(panel, { host })
+  try {
+    assert.ok(!shows(view, 'Updating…'))
+    // The press settles only once the refresh answers: look while it is pending, then let it go.
+    const pressing = view.press({ label: 'Refresh' })
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      assert.ok(shows(view, 'Updating…'), 'Updating…')
+      assert.ok(!shows(view, 'Updated 20 sec. ago'), 'not the old age')
+    } finally {
+      finish()
+      await pressing
+    }
+    assert.ok(!shows(view, 'Updating…'))
+  } finally {
+    await view.unmount()
+  }
+})
+
+test('a failed click’s message stays across new snapshots until the next click', async () => {
+  let answer: { ok: true; opened: 'chat' } | { ok: false; error: string } = { ok: false, error: 'Triage bot has no open chat' }
+  const host = mockHost({ requests: { 'dashboard.get': () => populated, 'dashboard.open': () => answer } })
+  const view = await mount(panel, { host })
+  try {
+    await view.press({ type: 'Link', text: 'Triage bot' })
+    assert.ok(shows(view, 'Could not open it'))
+    await view.post('dashboard.updated', populated)
+    assert.ok(shows(view, 'Could not open it'), 'a snapshot does not clear it')
+    assert.ok(shows(view, 'Triage bot has no open chat'))
+    answer = { ok: true, opened: 'chat' }
+    await view.press({ type: 'Link', text: 'Docs bot' })
+    assert.ok(!shows(view, 'Could not open it'), 'the next click does')
+  } finally {
+    await view.unmount()
+  }
 })

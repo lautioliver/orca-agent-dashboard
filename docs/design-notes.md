@@ -46,8 +46,40 @@ with a handful of bots. `agent.status.changed` triggers a rebuild after a 1.5 s 
   the closest supported thing, and an item without a chat is not clickable. Agents use the host
   API: `terminal.focus`, falling back to `workspace.open` when there is no terminal or it is gone;
   both need `workspace:write`. The worker only opens ids from its last snapshot.
-- More than 100 needs-you items per bot are cut (the cursor is not followed).
-- `agents.list` is called once per workspace (up to 25), so many workspaces mean many calls.
+- More than 100 needs-you items per bot are cut (the cursor is not followed); the dashboard says
+  which bots have more, since the filter cannot see the rest.
+- `agents.list` is called once per workspace (up to 25, the most recently active first), so many
+  workspaces mean many calls; the snapshot carries how many were left out
+  (`workspacesSkipped`) and the dashboard says so.
+- **No tooltips or scrolling in panels.** Badges and text in a components panel take no tooltip,
+  and a panel cannot scroll to an element. So the panel writes the full `owner/repo` next to a
+  card's project, and a first click on a count outlines its section instead of scrolling to it.
+- **No warning or success colour in the theme.** Custom editors get `--orca-*` variables for
+  surfaces, text, primary, accent and destructive only. The tab's amber and green have a light and
+  a dark value that follow the `light`/`dark` class Orca puts on `<html>` (and the system's scheme
+  before it does), each 4.5:1 or more on the page and on cards.
+
+## Refreshes and redraws
+
+- **One build at a time.** The worker coalesces refreshes: whoever starts a build gets that
+  build; requests that land while it runs share one more build that starts when it ends, so they
+  see what changed after they asked, and nobody waits for two builds.
+- **One set of timers.** The debounce and poll timers belong to the running `start()`; a second
+  `start()` (or `deactivate`) stops the first one's.
+- **The tab draws only what changed.** Its top (title, update time, buttons and the filter field)
+  is made once, so the field keeps its text, cursor and selection while the person types. Each
+  change (a keystroke, a snapshot, the 30 s clock) draws only the body again. Folds are named with
+  `data-fold` and keep how the person left them across redraws and language changes. A photo that
+  arrives replaces its placeholder icon without drawing anything else, and photos the last
+  snapshot no longer names are dropped. The 30 s clock and the worker subscriptions end on
+  `pagehide`.
+- **Relative times** reuse one `Intl.RelativeTimeFormat` per language.
+- **A failed click's message stays** across new snapshots (and polls) until the next click, which
+  replaces it or clears it when it works, or until the person dismisses it.
+- **Tab tests** run the page in happy-dom 21 with `@types/node` 24. happy-dom's typings name
+  `UnderlyingDefaultSource` from `node:stream/web`, which `@types/node` only exports from 25 on, so
+  `src/types/stream-web.d.ts` adds it there as the DOM lib's type of the same name. Library types
+  are still checked (no `skipLibCheck`).
 
 ## Languages
 
@@ -98,3 +130,25 @@ route, and custom editors open files:
 `orca plugin shot --theme light` paints Orca with the light theme the person has configured, so
 there is no way to pick a light theme just for a screenshot. The images in `docs/images/` use the
 made-up data in `src/fixtures/snapshot.ts`.
+
+## En español
+
+- El worker hace un build a la vez: quien lo empieza recibe ese build; los pedidos que llegan
+  mientras corre comparten uno más, que arranca cuando termina. Nadie espera dos builds.
+- Los timers (debounce y sondeo) son del `start()` que corre; un segundo `start()` o `deactivate`
+  frena los del anterior.
+- La pestaña arma una sola vez su parte de arriba (título, botones, campo del filtro) y solo vuelve
+  a dibujar el cuerpo; los desplegables se identifican con `data-fold` y quedan como los dejó la
+  persona. Una foto que llega reemplaza su ícono sin redibujar nada más, y se descartan las fotos
+  que el último snapshot ya no nombra. El reloj de 30 s y las suscripciones terminan en `pagehide`.
+- El tema de Orca no tiene color de advertencia ni de éxito: el ámbar y el verde de la pestaña
+  tienen un valor claro y uno oscuro (contraste 4.5:1 o más).
+- Los paneles no tienen tooltips en badges ni pueden hacer scroll: el panel escribe el
+  `owner/repo` completo junto al proyecto, y el primer clic en un total marca su sección en vez de
+  ir hasta ella.
+- El aviso de un clic que no pudo abrir algo queda, aunque lleguen snapshots nuevos, hasta el
+  próximo clic o hasta que la persona lo cierre.
+- Los tests de la pestaña usan happy-dom 21 con `@types/node` 24; `src/types/stream-web.d.ts`
+  agrega el tipo `UnderlyingDefaultSource` que happy-dom pide y `@types/node` 24 no exporta, sin
+  `skipLibCheck`.
+- Más de 100 items por bot o más de 25 workspaces quedan sin leer, y el dashboard lo avisa.

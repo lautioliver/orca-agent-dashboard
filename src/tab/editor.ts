@@ -4,7 +4,21 @@
 // custom editors cannot use Orca's components. Colours and fonts come from Orca's theme variables.
 import { pickLang, translator } from '../i18n'
 import type { Snapshot } from '../protocol'
-import { dashboardView, type BotPhoto, type AgentView, type BadgeView, type BotView, type DashboardView, type NeedsItemView, type OpenAction } from '../view'
+import {
+  dashboardView,
+  NO_CHIP,
+  pressChip,
+  type AgentView,
+  type BadgeView,
+  type BotPhoto,
+  type BotView,
+  type ChipKey,
+  type ChipState,
+  type DashboardView,
+  type NeedsItemView,
+  type OpenAction,
+  type SectionKey
+} from '../view'
 
 const style = document.createElement('style')
 style.textContent = `
@@ -16,12 +30,28 @@ header { display: flex; align-items: center; justify-content: space-between; gap
 h1 { font-size: 15px; font-weight: 600; margin: 0; }
 .muted { color: var(--orca-muted-foreground); }
 .small { font-size: 12px; }
-:root { --amber: #d99a00; --green: #2f9e5b; }
+/* Orca's theme has no warning or success colour, so these two follow its light or dark class
+   (and the system's scheme before Orca sets one), each at 4.5:1 or more on the page and cards. */
+:root { --amber: #8a5c00; --green: #1e7a46; }
+@media (prefers-color-scheme: dark) { :root { --amber: #f0b429; --green: #4cc38a; } }
+:root.light { --amber: #8a5c00; --green: #1e7a46; }
+:root.dark { --amber: #f0b429; --green: #4cc38a; }
 section + section { margin-top: 28px; }
 h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; font-size: 13px; font-weight: 600; }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 24px; }
-.chip { display: inline-flex; align-items: baseline; gap: 6px; padding: 6px 12px; border: 1px solid var(--orca-border); border-radius: 999px; background: var(--orca-card); }
+.chip { display: inline-flex; align-items: baseline; gap: 6px; height: auto; padding: 6px 12px; border: 1px solid var(--orca-border); border-radius: 999px; background: var(--orca-card); color: inherit; }
 .chip b { font-size: 15px; font-weight: 600; }
+.chip[aria-pressed=true] { outline: 2px solid var(--orca-ring); outline-offset: 1px; }
+.chip[aria-pressed=true] b { text-decoration: underline; }
+.only { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: -12px 0 20px; font-weight: 600; }
+.limits { margin: -12px 0 20px; }
+section.focused { outline: 2px solid var(--orca-ring); outline-offset: 6px; border-radius: var(--orca-radius); }
+section:focus { outline: none; }
+section.focused:focus { outline: 2px solid var(--orca-ring); }
+.warn { color: var(--amber); }
+.spinner { display: inline-block; width: 10px; height: 10px; margin-right: 6px; border: 2px solid var(--orca-muted-foreground); border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; vertical-align: -1px; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
 .chip.warning { border-color: color-mix(in srgb, var(--amber) 55%, transparent); background: color-mix(in srgb, var(--amber) 14%, transparent); }
 .chip.warning b { color: var(--amber); }
 .chip.success { border-color: color-mix(in srgb, var(--green) 55%, transparent); background: color-mix(in srgb, var(--green) 14%, transparent); }
@@ -53,6 +83,7 @@ h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; font-size: 
 .card > .icon { width: 18px; height: 18px; }
 .actions { display: flex; gap: 8px; }
 .filter { margin: -8px 0 20px; }
+.filter[hidden] { display: none; }
 input[type=search] { width: 100%; max-width: 420px; height: 30px; padding: 0 10px; border: 1px solid var(--orca-input); border-radius: 6px; background: transparent; color: inherit; font: inherit; }
 input[type=search]:focus-visible { outline: 2px solid var(--orca-ring); outline-offset: 1px; }
 button[aria-pressed=true] { background: var(--orca-accent); color: var(--orca-accent-foreground); }
@@ -99,20 +130,16 @@ const ICONS = {
 
 let snapshot: Snapshot | null = null
 let failure: string | null = null
-/** Why the last click could not open what it named; cleared by the next click that works. */
+/** Why the last click could not open what it named. It stays, across new snapshots, until the
+ * next click (which replaces it, or clears it when that one works) or Dismiss. */
 let openFailure: string | null = null
 let busy = false
 let language: unknown = 'auto'
-// The filter only narrows what is already listed. Its field is made once and kept across
-// redraws, so typing never loses focus.
+/** What the counters at the top are doing: see pressChip. */
+let chips: ChipState = NO_CHIP
+// The filter only narrows what is already listed.
 let filterOpen = false
 let query = ''
-const filterInput = document.createElement('input')
-filterInput.type = 'search'
-filterInput.addEventListener('input', () => {
-  query = filterInput.value
-  render()
-})
 
 const lang = () => pickLang(language, orca.locale)
 const t = () => translator(lang())
@@ -136,6 +163,34 @@ function icon(name: keyof typeof ICONS): SVGSVGElement {
   return svg
 }
 
+// The page is a fixed top (title, update time, buttons, the filter field) and a body. Only the
+// body is drawn again when something changes; the top is made once and only its words and states
+// change, so the filter field keeps its text, cursor and selection while the person types.
+const titleEl = el('h1')
+const updatedEl = el('div', { class: 'muted small', role: 'status' })
+const filterButton = el('button', { type: 'button', 'aria-pressed': 'false' }, icon('filter'))
+const filterLabel = document.createTextNode('')
+filterButton.append(filterLabel)
+const refreshButton = el('button', { type: 'button' }, icon('refresh'))
+const refreshLabel = document.createTextNode('')
+refreshButton.append(refreshLabel)
+const filterInput = el('input', { type: 'search' })
+const filterRow = el('div', { class: 'filter', hidden: '' }, filterInput)
+const body = el('div', { class: 'body' })
+root.append(el('header', {}, el('div', {}, titleEl, updatedEl), el('div', { class: 'actions' }, filterButton, refreshButton)), filterRow, body)
+
+filterInput.addEventListener('input', () => {
+  query = filterInput.value
+  render()
+})
+filterButton.addEventListener('click', () => {
+  filterOpen = !filterOpen
+  if (!filterOpen) query = filterInput.value = ''
+  render()
+  if (filterOpen) filterInput.focus()
+})
+refreshButton.addEventListener('click', () => void load('dashboard.refresh'))
+
 const badge = (b: BadgeView) => el('span', { class: `badge ${b.tone}` }, b.text)
 
 function grid(label: string, columns: 'two' | 'three', cards: HTMLElement[]): HTMLElement {
@@ -143,7 +198,8 @@ function grid(label: string, columns: 'two' | 'three', cards: HTMLElement[]): HT
 }
 
 // Bot photos: the snapshot carries only a key per photo; each photo is asked for once per key,
-// shrunk to AVATAR_PX and kept here, so a refresh never sends the image again.
+// shrunk to AVATAR_PX and kept here, so a refresh never sends the image again. Keys the last
+// snapshot no longer names are dropped when it arrives.
 const AVATAR_PX = 64
 const photos = new Map<string, string | null | 'loading'>()
 
@@ -164,13 +220,22 @@ function shrink(dataUrl: string): Promise<string> {
   })
 }
 
+/** Puts an arrived photo in place of the icons waiting for it, without drawing anything else. */
+function placePhoto(key: string): void {
+  const cached = photos.get(key)
+  if (typeof cached !== 'string' || cached === 'loading') return
+  for (const waiting of Array.from(body.querySelectorAll<Element>('[data-avatar]'))) {
+    if (waiting.getAttribute('data-avatar') === key) waiting.replaceWith(el('img', { class: 'avatar', src: cached, alt: '' }))
+  }
+}
+
 function requestPhoto(photo: BotPhoto & { avatar: string }): void {
   photos.set(photo.avatar, 'loading')
   orca.plugin
     .request('dashboard.avatar', { botId: photo.botId, key: photo.avatar }, { timeoutMs: 30_000 })
     .then(async ({ dataUrl }) => photos.set(photo.avatar, dataUrl ? await shrink(dataUrl) : null))
     .catch(() => photos.set(photo.avatar, null))
-    .finally(render)
+    .finally(() => placePhoto(photo.avatar))
 }
 
 /** The bot's photo, round, or `fallback` while it loads or when there is none. */
@@ -178,7 +243,11 @@ function botImage(photo: BotPhoto, fallback: keyof typeof ICONS): Element {
   if (!photo.avatar) return icon(fallback)
   const cached = photos.get(photo.avatar)
   if (cached === undefined) requestPhoto({ ...photo, avatar: photo.avatar })
-  if (typeof cached !== 'string' || cached === 'loading') return icon(fallback)
+  if (typeof cached !== 'string' || cached === 'loading') {
+    const waiting = icon(fallback)
+    if (cached !== null) waiting.setAttribute('data-avatar', photo.avatar)
+    return waiting
+  }
   return el('img', { class: 'avatar', src: cached, alt: '' })
 }
 
@@ -269,8 +338,9 @@ function needsCard(item: NeedsItemView): HTMLElement {
   )
 }
 
-function fold(heading: string, open: boolean, content: HTMLElement): HTMLElement {
-  const details = el('details', {}, el('summary', {}, heading), content)
+/** A fold, named by `key` so a redraw keeps it as the person left it (see renderBody). */
+function fold(key: 'idle' | 'done', heading: string, open: boolean, content: HTMLElement): HTMLElement {
+  const details = el('details', { 'data-fold': key }, el('summary', {}, heading), content)
   if (open) details.setAttribute('open', '')
   return details
 }
@@ -279,103 +349,151 @@ function empty(title: string, text: string): HTMLElement {
   return el('div', { class: 'empty' }, el('div', {}, title), el('div', { class: 'muted small' }, text))
 }
 
-/** The same order as the panel: counts, needs-you, live agents, bots, then the folds. */
-function sections(view: DashboardView): HTMLElement[] {
-  const out: (HTMLElement | null)[] = []
-  const { needs, allClear, cliError, bots, agents } = view
-  if (view.summary.length) {
-    out.push(el('div', { class: 'chips' }, ...view.summary.map((chip) => el('span', { class: `chip ${chip.tone}` }, el('b', {}, String(chip.count)), chip.label))))
+/** A part a counter can go to: marked while it is the one the last press went to. */
+function section(view: DashboardView, key: SectionKey | null, ...children: (Node | string | null)[]): HTMLElement {
+  const node = el('section', {}, ...children)
+  if (key) {
+    node.dataset.section = key
+    node.setAttribute('tabindex', '-1')
+    if (view.focus === key) node.classList.add('focused')
   }
-  if (view.noMatches) out.push(el('section', {}, el('div', { class: 'muted' }, view.noMatches)))
-  if (needs) {
+  return node
+}
+
+function pressCounter(key: ChipKey): void {
+  chips = pressChip(chips, key)
+  render()
+  // A first press goes to the section: scroll to it and put the keyboard there.
+  if (chips.only === null && chips.focused === key) {
+    const target = body.querySelector<HTMLElement>(`section.focused`)
+    target?.scrollIntoView?.({ block: 'start', behavior: 'smooth' })
+    target?.focus({ preventScroll: true })
+  }
+}
+
+/** The same order as the panel: counts, needs-you, live agents, bots, then the folds.
+ * `folds` is which folds are open now, by key. */
+function sections(view: DashboardView, folds: Map<string, boolean>): HTMLElement[] {
+  const out: (HTMLElement | null)[] = []
+  const { needs, allClear, cliError, bots, agents, show, forceOpen } = view
+  const tr = t()
+  if (view.summary.length) {
     out.push(
       el(
-        'section',
-        {},
-        el('h2', {}, needs.heading, badge({ tone: 'warning', text: String(needs.total) })),
-        grid(needs.heading, 'two', needs.items.map(needsCard)),
-        ...needs.more.map((line) => el('div', { class: 'muted small', style: 'margin-top:8px' }, line))
+        'div',
+        { class: 'chips', role: 'toolbar', 'aria-label': tr('summary.label') },
+        ...view.summary.map((chip) => {
+          const button = el('button', { type: 'button', class: `chip ${chip.tone}`, 'aria-pressed': String(chip.pressed), title: chip.hint, 'aria-description': chip.hint }, el('b', {}, String(chip.count)), chip.label)
+          button.dataset.key = `chip:${chip.key}`
+          button.addEventListener('click', () => pressCounter(chip.key))
+          return button
+        })
       )
     )
   }
-  if (allClear) out.push(el('section', {}, el('div', { class: 'callout success', role: 'status' }, el('strong', {}, allClear.title), el('span', { class: 'muted' }, allClear.text))))
+  if (view.only) {
+    const key = view.only.key
+    const clear = el('button', { type: 'button' }, view.only.clear)
+    clear.dataset.key = 'only:clear'
+    clear.addEventListener('click', () => pressCounter(key))
+    out.push(el('div', { class: 'only', role: 'status' }, el('span', {}, view.only.text), clear))
+  }
+  if (view.limits.length) out.push(el('div', { class: 'limits muted small' }, ...view.limits.map((line) => el('div', {}, line))))
+  if (view.noMatches) out.push(el('section', {}, el('div', { class: 'muted' }, view.noMatches)))
+  if (show.needs && (needs || allClear)) {
+    out.push(
+      section(
+        view,
+        'needs',
+        needs ? el('h2', {}, needs.heading, badge({ tone: 'warning', text: String(needs.total) })) : null,
+        needs ? grid(needs.heading, 'two', needs.items.map(needsCard)) : null,
+        ...(needs?.more ?? []).map((line) => el('div', { class: 'muted small', style: 'margin-top:8px' }, line)),
+        allClear ? el('div', { class: 'callout success', role: 'status' }, el('strong', {}, allClear.title), el('span', { class: 'muted' }, allClear.text)) : null
+      )
+    )
+  }
   if (cliError) {
     out.push(
-      el(
-        'section',
-        {},
+      section(
+        view,
+        null,
         el('div', { class: 'callout danger', role: 'alert' }, el('strong', {}, cliError.title), ...cliError.lines.map((line) => el('div', {}, line)), cliError.code ? el('pre', {}, cliError.code) : null)
       )
     )
   }
-  out.push(
-    el(
-      'section',
-      {},
-      el('h2', {}, agents.heading),
-      agents.partial ? el('div', { class: 'small', style: 'color:var(--orca-destructive)' }, agents.partial) : null,
-      agents.empty ? empty(agents.empty.title, agents.empty.text) : null,
-      agents.live.length ? grid(agents.heading, 'two', agents.live.map(agentCard)) : null,
-      agents.noneLive ? el('div', { class: 'muted' }, agents.noneLive) : null
-    )
-  )
-  if (bots && (bots.empty || bots.active.length)) {
+  if (show.agents) {
     out.push(
-      el(
-        'section',
-        {},
+      section(
+        view,
+        null,
+        el('h2', {}, agents.heading),
+        agents.partial ? el('div', { class: 'small warn' }, agents.partial) : null,
+        agents.empty ? empty(agents.empty.title, agents.empty.text) : null,
+        agents.live.length ? grid(agents.heading, 'two', agents.live.map(agentCard)) : null,
+        agents.noneLive ? el('div', { class: 'muted' }, agents.noneLive) : null
+      )
+    )
+  }
+  if (bots && show.bots && (bots.empty || bots.active.length)) {
+    out.push(
+      section(
+        view,
+        'bots',
         el('h2', {}, bots.heading),
         bots.empty ? empty(bots.empty.title, bots.empty.text) : null,
         bots.active.length ? grid(bots.heading, 'three', bots.active.map(botCard)) : null
       )
     )
   }
-  if (bots?.idle || agents.done) {
+  const idle = show.idle ? bots?.idle : null
+  const done = show.done ? agents.done : null
+  if (idle || done) {
+    // A fold keeps how the person left it; a counter that shows only its part opens it.
+    const isOpen = (key: 'idle' | 'done', byDefault: boolean) => forceOpen[key] || (folds.get(key) ?? byDefault)
+    const doneFold = done ? fold('done', done.heading, isOpen('done', false), grid(done.heading, 'two', done.rows.map(agentCard))) : null
     out.push(
       el(
         'div',
         { class: 'folds' },
-        bots?.idle ? fold(bots.idle.heading, bots.active.length === 0, grid(bots.idle.heading, 'three', bots.idle.rows.map(botCard))) : null,
-        agents.done ? fold(agents.done.heading, false, grid(agents.done.heading, 'two', agents.done.rows.map(agentCard))) : null
+        idle ? fold('idle', idle.heading, isOpen('idle', (bots?.active.length ?? 0) === 0), grid(idle.heading, 'three', idle.rows.map(botCard))) : null,
+        done ? section(view, 'done', doneFold) : null
       )
     )
   }
   return out.filter((n): n is HTMLElement => n !== null)
 }
 
-function render(): void {
+/** The top's words and states: nothing there is made again. */
+function renderTop(view: DashboardView | null): void {
   const tr = t()
   document.documentElement.lang = lang()
-  const view = snapshot ? dashboardView(snapshot, tr, { now: Date.now(), lang: lang(), query }) : null
-  const typing = document.activeElement === filterInput
-  // A redraw replaces every card: keep the keyboard on the one that had it.
-  const focusedCard = (document.activeElement as HTMLElement | null)?.dataset?.key ?? null
-  // Keep which folds are open across redraws.
-  const open = new Set(Array.from(root.querySelectorAll('details[open] > summary')).map((s) => s.textContent?.replace(/\d+/g, '') ?? ''))
-  const refreshButton = el('button', { type: 'button', 'aria-label': busy ? tr('refreshing') : tr('refresh'), title: tr('refresh') }, icon('refresh'), tr('refresh'))
-  if (busy) refreshButton.setAttribute('disabled', '')
-  refreshButton.addEventListener('click', () => void load('dashboard.refresh'))
-  const filterButton = el('button', { type: 'button', 'aria-pressed': String(filterOpen) }, icon('filter'), tr('filter'))
-  filterButton.addEventListener('click', () => {
-    filterOpen = !filterOpen
-    if (!filterOpen) query = filterInput.value = ''
-    render()
-    if (filterOpen) filterInput.focus()
-  })
+  titleEl.textContent = tr('title')
+  // While a refresh runs over a snapshot already shown, say so instead of its age.
+  if (view && busy) updatedEl.replaceChildren(el('span', { class: 'spinner', 'aria-hidden': 'true' }), tr('updating'))
+  else updatedEl.replaceChildren(view ? tr('updated', { when: view.updated }) : '')
+  filterLabel.data = tr('filter')
+  filterButton.setAttribute('aria-pressed', String(filterOpen))
+  refreshLabel.data = tr('refresh')
+  refreshButton.setAttribute('aria-label', busy ? tr('refreshing') : tr('refresh'))
+  refreshButton.setAttribute('title', tr('refresh'))
+  refreshButton.toggleAttribute('disabled', busy)
+  filterRow.toggleAttribute('hidden', !filterOpen)
   filterInput.placeholder = tr('filter.placeholder')
   filterInput.setAttribute('aria-label', tr('filter.label'))
-  const header = el(
-    'header',
-    {},
-    el('div', {}, el('h1', {}, tr('title')), view ? el('div', { class: 'muted small' }, tr('updated', { when: view.updated })) : null),
-    el('div', { class: 'actions' }, filterButton, refreshButton)
-  )
-  const body: (HTMLElement | null)[] = []
-  if (filterOpen) body.push(el('div', { class: 'filter' }, filterInput))
+}
+
+function renderBody(view: DashboardView | null): void {
+  const tr = t()
+  // A redraw replaces every card: keep the keyboard on the one that had it.
+  const active = document.activeElement as HTMLElement | null
+  const focusedKey = active && body.contains(active) ? (active.dataset?.key ?? null) : null
+  // Keep which folds are open, by their key.
+  const folds = new Map(Array.from(body.querySelectorAll<HTMLDetailsElement>('details[data-fold]')).map((d) => [d.dataset.fold ?? '', d.open] as const))
+  const out: HTMLElement[] = []
   if (failure) {
     const retry = el('button', { type: 'button' }, icon('refresh'), tr('retry'))
     retry.addEventListener('click', () => void load('dashboard.refresh'))
-    body.push(el('div', { class: 'callout danger', role: 'alert', style: 'margin-bottom:20px' }, el('strong', {}, tr('workerFailed')), el('pre', {}, failure), el('div', { class: 'row', style: 'margin-top:8px' }, retry)))
+    out.push(el('div', { class: 'callout danger', role: 'alert', style: 'margin-bottom:20px' }, el('strong', {}, tr('workerFailed')), el('pre', {}, failure), el('div', { class: 'row', style: 'margin-top:8px' }, retry)))
   }
   if (openFailure) {
     const dismiss = el('button', { type: 'button' }, tr('open.dismiss'))
@@ -383,21 +501,26 @@ function render(): void {
       openFailure = null
       render()
     })
-    body.push(el('div', { class: 'callout danger', role: 'alert', style: 'margin-bottom:20px' }, el('strong', {}, tr('open.failed')), el('pre', {}, openFailure), el('div', { class: 'row', style: 'margin-top:8px' }, dismiss)))
+    out.push(el('div', { class: 'callout danger', role: 'alert', style: 'margin-bottom:20px' }, el('strong', {}, tr('open.failed')), el('pre', {}, openFailure), el('div', { class: 'row', style: 'margin-top:8px' }, dismiss)))
   }
-  if (view) body.push(...sections(view))
-  else if (!failure) body.push(el('div', { role: 'status', 'aria-label': tr('loading') }, ...Array.from({ length: 6 }, () => el('div', { class: 'skeleton' }))))
-  root.replaceChildren(header, ...body.filter((n): n is HTMLElement => n !== null))
-  if (typing) filterInput.focus()
-  if (focusedCard) (Array.from(root.querySelectorAll<HTMLElement>('[data-key]')).find((card) => card.dataset.key === focusedCard))?.focus()
-  for (const summary of Array.from(root.querySelectorAll('details > summary'))) {
-    if (open.has(summary.textContent?.replace(/\d+/g, '') ?? '')) summary.parentElement?.setAttribute('open', '')
-  }
+  if (view) out.push(...sections(view, folds))
+  else if (!failure) out.push(el('div', { role: 'status', 'aria-label': tr('loading') }, ...Array.from({ length: 6 }, () => el('div', { class: 'skeleton' }))))
+  body.replaceChildren(...out)
+  if (focusedKey) Array.from(body.querySelectorAll<HTMLElement>('[data-key]')).find((node) => node.dataset.key === focusedKey)?.focus()
+}
+
+function render(): void {
+  const view = snapshot ? dashboardView(snapshot, t(), { now: Date.now(), lang: lang(), query, chips }) : null
+  renderTop(view)
+  renderBody(view)
 }
 
 function receive(next: Snapshot): void {
   // The worker's clock can be a few ms ahead of this page's.
   snapshot = { ...next, generatedAt: Math.min(next.generatedAt, Date.now()) }
+  // Photos the snapshot no longer names are not kept.
+  const keys = new Set((next.bots ?? []).map((b) => b.avatar).filter((key): key is string => Boolean(key)))
+  for (const key of Array.from(photos.keys())) if (!keys.has(key)) photos.delete(key)
   render()
 }
 
@@ -416,8 +539,7 @@ async function load(name: 'dashboard.get' | 'dashboard.refresh'): Promise<void> 
 }
 
 // The file's text is not used, but Orca waits for the editor to ask for its document.
-orca.document?.onDidChange(() => undefined)
-orca.plugin.on('dashboard.updated', receive)
+const subscriptions = [orca.document?.onDidChange(() => undefined), orca.plugin.on('dashboard.updated', receive)]
 const readLanguage = () =>
   orca.settings
     .get('language')
@@ -426,9 +548,14 @@ const readLanguage = () =>
       render()
     })
     .catch(() => undefined)
-orca.settings.onDidChange(({ key }) => void (key === 'language' && readLanguage()))
+subscriptions.push(orca.settings.onDidChange(({ key }) => void (key === 'language' && readLanguage())))
 void readLanguage()
 // Relative times are words in the plugin's language: redraw them every 30 s, as the panel does.
-setInterval(render, 30_000)
+const tick = setInterval(render, 30_000)
+// When the tab closes, nothing of it keeps running.
+window.addEventListener('pagehide', () => {
+  clearInterval(tick)
+  for (const subscription of subscriptions) subscription?.dispose()
+})
 render()
 void load('dashboard.get')
